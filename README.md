@@ -1,0 +1,61 @@
+# QuantumAgility
+
+Experimental, evidence-based post-quantum cryptography (PQC) diagnostics and crypto-agility research.
+
+> **Prototype, not a security certification.** Only scan systems you own or are authorized to assess. Endpoint observations are not proof of system-wide quantum safety.
+
+## Components
+
+- `scanner.py`: TLS 1.3 algorithm probes, certificate diagnostics, SSH hybrid key exchange.
+- `scanner_v01.py`: original v0.1 implementation retained for historical tests.
+- `assessment.py`: experimental readiness/agility rubric. Includes measured coverage and possible score range; unknown != failed.
+- `fire_drill.py`: **ephemeral loopback-only** baseline -> ML-KEM hybrid -> rollback TLS drill with evidence and timing.
+- `Dockerfile.pqc`: isolated Debian Trixie OpenSSL 3.5 environment.
+
+## Build
+
+```bash
+cd /mnt/nvme2/quantumagility
+docker build -f Dockerfile.pqc -t quantumagility:pqc-0.4 .
+docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+  --memory 256m --cpus 1 --entrypoint python3 quantumagility:pqc-0.4 /app/fire_drill.py
+```
+
+Or run on the server with OpenSSL 3.5+:
+
+```bash
+python3 fire_drill.py
+python3 -m unittest discover -s tests -v
+```
+
+For local TLS endpoint (requires `--network host` on Linux):
+
+```bash
+docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges \
+  --memory 256m --cpus 1 quantumagility:pqc-0.4 tls --target localhost
+```
+
+Host SSH assessment, after verifying/pinning the server's host key:
+
+```bash
+python3 scanner.py ssh --target localhost --known-hosts /path/to/verified_known_hosts
+python3 assessment.py reports/tls-v02.json
+```
+
+## Safety & interpretation
+
+- No production config mutation, credentials or user login; Fire Drill is confined to a test process inside the container.
+- The lab demo only establishes **hybrid TLS key exchange**, not post-quantum authentication; it uses a short-lived self-signed RSA test certificate.
+- Observed support, configured preference, and verified deployment are distinct assertions.
+- Failed single-group negotiation does **not** prove no hybrid algorithms are supported; TLS client capabilities and policy must be considered.
+- Timing includes process startup / network overhead, **not** a production migration/rollback SLA.
+- All GitHub backups deliberately exclude `reports/`, private network identifiers, fingerprints, host keys, secrets, and caches.
+- Crypto-agility scoring remains partial pending controlled migration evidence from customer-owned environments.
+- Python 3.12; unit tests: `python3 -m unittest discover -s tests -v`.
+
+## Roadmap
+
+1. Harden scanner classification and trust validation.
+2. Connect lab-only Fire Drill evidence to an *explicitly separate* lab agility metric (never a production score).
+3. Export sanitized CBOM and build Django API + dashboard.
+4. Add constrained, authorized target scope and queue isolation.
