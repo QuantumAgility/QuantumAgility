@@ -1,0 +1,22 @@
+# Private code repo: do not commit host reports or runtime artifacts
+reports/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.log
+*.sqlite3
+*.db
+*.bak
+*.backup
+secrets/
+data/
