@@ -13,3 +13,5 @@ from .jobs import Job
 from .audit import Asset,EvidenceRecord
 
 from .authorization import Authorization
+
+from .methodology import Methodology,MethodResult

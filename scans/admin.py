@@ -28,3 +28,15 @@ class AuthorizationAdmin(admin.ModelAdmin):
     def has_add_permission(self,request): return request.user.is_superuser
     def has_change_permission(self,request,obj=None): return request.user.is_superuser
     def has_delete_permission(self,request,obj=None): return False
+
+from .methodology import Methodology,MethodResult
+class RegistryReadOnly(admin.ModelAdmin):
+    def has_add_permission(self,request): return False
+    def has_change_permission(self,request,obj=None): return False
+    def has_delete_permission(self,request,obj=None): return False
+@admin.register(Methodology)
+class MethodAdmin(RegistryReadOnly):
+    list_display=("test_id","version","sha256")
+@admin.register(MethodResult)
+class ResultAdmin(RegistryReadOnly):
+    list_display=("scan","method","created")

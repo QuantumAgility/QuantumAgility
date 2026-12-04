@@ -5,6 +5,7 @@ from django.conf import settings
 from .models import Scan,Job
 from assessment import assess
 from .audit import record_scan
+from .methodology import record_methods
 
 @shared_task(ignore_result=True)
 def execute_job(job_id):
@@ -30,6 +31,7 @@ def execute_job(job_id):
         assessment=assess(report) if job.mode!="drill" else {}
         with transaction.atomic():
             scan=Scan.objects.create(mode=job.mode,target="isolated-lab" if job.mode=="drill" else "localhost",evidence=report,assessment=assessment)
+            record_methods(scan)
             record_scan(scan,asset=job.authorization.asset,authorization_snapshot=snapshot)
             Job.objects.filter(pk=job_id).update(status="completed",scan=scan)
     except Exception as exc:
