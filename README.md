@@ -75,3 +75,7 @@ docker compose --env-file .env.selfhost -f compose.selfhost.yaml -p quantumagili
 ```
 
 Open http://localhost:18096/admin/ on the Docker host. Create an enabled lab Asset and a time-limited drill Authorization before launching a Fire Drill. This preview supports lab jobs only; host TLS/SSH scanning remains in the legacy deployment. Database and Redis use separate named volumes. Existing host reports are not migrated automatically. Initial builds need internet access. Web has a frontend network; complete egress isolation is not verified. Do not expose this preview publicly without TLS and a security review.
+
+## Validation & Assurance Lab (0.10.0)
+
+Run `python validation_lab.py` with OpenSSL 3.5+ or use the self-hosted image with `docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges quantumagility:selfhost python validation_lab.py`. The lab creates three loopback-only TLS configurations and repeats each three times. JSON includes expected and observed classifications and raw scanner evidence. Store output locally with restricted permissions. PASS means agreement with the fixture, not independent certification. The client and fixture share OpenSSL; independent implementation checks remain planned.
