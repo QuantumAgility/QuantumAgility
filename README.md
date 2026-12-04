@@ -18,7 +18,7 @@ Experimental, evidence-based post-quantum cryptography (PQC) diagnostics and cry
 cd /mnt/nvme2/quantumagility
 docker build -f Dockerfile.pqc -t quantumagility:pqc-0.4 .
 docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
-  --memory 256m --cpus 1 quantumagility:pqc-0.4 drill
+  --memory 256m --cpus 1 --entrypoint python3 quantumagility:pqc-0.4 /app/fire_drill.py
 ```
 
 Or run on the server with OpenSSL 3.5+:
