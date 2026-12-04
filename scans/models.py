@@ -11,3 +11,5 @@ class Scan(models.Model):
 from .jobs import Job
 
 from .audit import Asset,EvidenceRecord
+
+from .authorization import Authorization

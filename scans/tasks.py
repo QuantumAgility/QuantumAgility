@@ -12,6 +12,10 @@ def execute_job(job_id):
         return
     job=Job.objects.get(pk=job_id)
     try:
+        if not job.authorization or not job.authorization.permits(job.mode):
+            raise PermissionError("Authorization missing or expired")
+        snapshot=job.authorization.snapshot()
+        snapshot["requested_by_id"]=job.requested_by_id
         base=["docker","run","--rm","--cap-drop","ALL","--security-opt","no-new-privileges","--memory","256m","--cpus","1"]
         if job.mode=="drill":
             args=base+["--network","none","--entrypoint","python3","quantumagility:pqc-0.4","/app/fire_drill.py"]
@@ -26,7 +30,7 @@ def execute_job(job_id):
         assessment=assess(report) if job.mode!="drill" else {}
         with transaction.atomic():
             scan=Scan.objects.create(mode=job.mode,target="isolated-lab" if job.mode=="drill" else "localhost",evidence=report,assessment=assessment)
-            record_scan(scan)
+            record_scan(scan,asset=job.authorization.asset,authorization_snapshot=snapshot)
             Job.objects.filter(pk=job_id).update(status="completed",scan=scan)
     except Exception as exc:
         Job.objects.filter(pk=job_id).update(status="failed",error=type(exc).__name__)

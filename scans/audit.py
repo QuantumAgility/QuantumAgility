@@ -22,11 +22,11 @@ class EvidenceRecord(models.Model):
         return self.sha256==digest(self.manifest) and self.manifest.get("evidence_sha256")==digest(self.scan.evidence) and self.manifest.get("assessment_sha256")==digest(self.scan.assessment)
 
 REFERENCES={"tls":["RFC 8446","RFC 5280","FIPS 203"],"ssh":["RFC 4253"],"drill":["RFC 8446","FIPS 203"]}
-def record_scan(scan,asset=None):
+def record_scan(scan,asset=None,authorization_snapshot=None):
     manifest={"schema":"qa-evidence-1","scan_id":scan.pk,"mode":scan.mode,"target":scan.target,
         "recorded_at":timezone.now().isoformat(),"source_version":scan.evidence.get("version",scan.evidence.get("drill_version")),
         "methodology_version":scan.assessment.get("assessment_version"),"references":REFERENCES.get(scan.mode,[]),
         "evidence_sha256":digest(scan.evidence),"assessment_sha256":digest(scan.assessment),
-        "authorization_snapshot":None if asset is None else {"asset_id":asset.pk,"scope":asset.scope,"note":asset.authorization_note,"enabled":asset.enabled},
-        "validation_status":"not_independently_validated","provenance":"retrospective_capture"}
+        "authorization_snapshot":authorization_snapshot,
+        "validation_status":"not_independently_validated","provenance":"execution_capture" if authorization_snapshot else "retrospective_capture"}
     return EvidenceRecord.objects.get_or_create(scan=scan,defaults={"asset":asset,"manifest":manifest,"sha256":digest(manifest)})[0]

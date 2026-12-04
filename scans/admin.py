@@ -16,3 +16,15 @@ class EvidenceAdmin(admin.ModelAdmin):
     def has_add_permission(self,request): return False
     def has_change_permission(self,request,obj=None): return False
     def has_delete_permission(self,request,obj=None): return False
+
+from .authorization import Authorization
+@admin.register(Authorization)
+class AuthorizationAdmin(admin.ModelAdmin):
+    list_display=("asset","mode","approved_by","valid_until","revoked")
+    exclude=("approved_by",)
+    def save_model(self,request,obj,form,change):
+        if not change: obj.approved_by=request.user
+        super().save_model(request,obj,form,change)
+    def has_add_permission(self,request): return request.user.is_superuser
+    def has_change_permission(self,request,obj=None): return request.user.is_superuser
+    def has_delete_permission(self,request,obj=None): return False

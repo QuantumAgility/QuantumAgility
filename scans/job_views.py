@@ -3,7 +3,7 @@ from django.views.decorators.http import require_POST
 from django.shortcuts import redirect
 from django.http import HttpResponseBadRequest
 from django.db import transaction
-from .models import Job
+from .models import Job,Authorization
 from .tasks import execute_job
 
 @staff_member_required
@@ -18,7 +18,10 @@ def launch(request):
             cursor.execute("SELECT pg_advisory_xact_lock(60401)")
         if Job.objects.filter(status__in=["queued","running"]).exists():
             return HttpResponseBadRequest("A job is already active")
-        job=Job.objects.create(mode=mode)
+        auth=Authorization.objects.select_related("asset").filter(pk=request.POST.get("authorization") if str(request.POST.get("authorization","")).isdigit() else None).first()
+        if not auth or not auth.permits(mode):
+            return HttpResponseBadRequest("Valid authorization required")
+        job=Job.objects.create(mode=mode,authorization=auth,requested_by=request.user,authorization_snapshot=auth.snapshot())
     try:
         execute_job.delay(job.pk)
     except Exception:
