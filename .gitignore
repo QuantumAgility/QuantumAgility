@@ -20,3 +20,6 @@ venv/
 *.backup
 secrets/
 data/
+
+staticfiles/
+*.pid

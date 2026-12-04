@@ -1,0 +1,9 @@
+from django.db import models
+class Scan(models.Model):
+    mode=models.CharField(max_length=16,choices=[("tls","TLS"),("ssh","SSH"),("drill","Fire Drill")])
+    target=models.CharField(max_length=253)
+    created=models.DateTimeField(auto_now_add=True)
+    evidence=models.JSONField()
+    assessment=models.JSONField(default=dict)
+    class Meta:
+        ordering=["-created"]
