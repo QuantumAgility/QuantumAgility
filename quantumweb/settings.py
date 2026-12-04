@@ -9,7 +9,7 @@ MIDDLEWARE=["django.middleware.security.SecurityMiddleware","whitenoise.middlewa
 ROOT_URLCONF="quantumweb.urls"
 TEMPLATES=[{"BACKEND":"django.template.backends.django.DjangoTemplates","DIRS":[BASE_DIR/"templates"],"APP_DIRS":True,"OPTIONS":{"context_processors":["django.template.context_processors.request","django.contrib.auth.context_processors.auth","django.contrib.messages.context_processors.messages"]}}]
 WSGI_APPLICATION="quantumweb.wsgi.application"
-DATABASES={"default":{"ENGINE":"django.db.backends.postgresql","NAME":"quantumagility","USER":"quantumagility","PASSWORD":os.environ["POSTGRES_PASSWORD"],"HOST":"127.0.0.1","PORT":"55439"}}
+DATABASES={"default":{"ENGINE":"django.db.backends.postgresql","NAME":"quantumagility","USER":"quantumagility","PASSWORD":os.environ["POSTGRES_PASSWORD"],"HOST":os.getenv("QA_DB_HOST","127.0.0.1"),"PORT":os.getenv("QA_DB_PORT","55439")}}
 AUTH_PASSWORD_VALIDATORS=[{"NAME":"django.contrib.auth.password_validation.MinimumLengthValidator"},{"NAME":"django.contrib.auth.password_validation.CommonPasswordValidator"}]
 LANGUAGE_CODE="en-gb"
 TIME_ZONE="UTC"
@@ -25,3 +25,5 @@ CELERY_BROKER_URL=os.environ["QA_BROKER_URL"]
 CELERY_TASK_IGNORE_RESULT=True
 CELERY_WORKER_PREFETCH_MULTIPLIER=1
 CELERY_TASK_TIME_LIMIT=180
+
+QA_CONTAINER_MODE=os.getenv("QA_CONTAINER_MODE")=="1"

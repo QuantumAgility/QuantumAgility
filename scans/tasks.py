@@ -1,4 +1,4 @@
-import json, subprocess
+import json, subprocess, sys
 from celery import shared_task
 from django.db import transaction
 from django.conf import settings
@@ -18,7 +18,10 @@ def execute_job(job_id):
         snapshot=job.authorization.snapshot()
         snapshot["requested_by_id"]=job.requested_by_id
         base=["docker","run","--rm","--cap-drop","ALL","--security-opt","no-new-privileges","--memory","256m","--cpus","1"]
-        if job.mode=="drill":
+        if settings.QA_CONTAINER_MODE:
+            if job.mode!="drill": raise PermissionError("Container mode supports lab only")
+            args=[sys.executable,str(settings.BASE_DIR/"fire_drill.py")]
+        elif job.mode=="drill":
             args=base+["--network","none","--entrypoint","python3","quantumagility:pqc-0.4","/app/fire_drill.py"]
         elif job.mode=="tls":
             args=base+["--network","host","quantumagility:pqc-0.4","tls","--target","localhost"]

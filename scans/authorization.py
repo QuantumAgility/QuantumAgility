@@ -12,7 +12,7 @@ class Authorization(models.Model):
     created=models.DateTimeField(auto_now_add=True)
 
     def permits(self,mode):
-        return (self.asset.enabled and not self.revoked and self.valid_until>timezone.now()
+        return ((not settings.QA_CONTAINER_MODE or mode=="drill") and self.asset.enabled and not self.revoked and self.valid_until>timezone.now()
                 and bool(self.reference.strip()) and self.mode==mode
                 and self.asset.scope==("lab" if mode=="drill" else "local")
                 and mode in ("tls","ssh","drill"))

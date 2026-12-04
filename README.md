@@ -63,3 +63,15 @@ python3 assessment.py reports/tls-v02.json
 ## License and privacy
 
 QuantumAgility is licensed under AGPL-3.0-only (see LICENSE). The project is designed for self-hosted local processing, without mandatory cloud services or telemetry. See PRIVACY.md for the policy and current limitations.
+
+## Self-hosted Compose preview
+
+Requires Docker Compose v2 and host OpenSSL for secret generation.
+Run `./setup-selfhost.sh` to build and start a separate stack.
+Create an administrator with:
+
+```sh
+docker compose --env-file .env.selfhost -f compose.selfhost.yaml -p quantumagility-selfhost exec web python manage.py createsuperuser
+```
+
+Open http://localhost:18096/admin/ on the Docker host. Create an enabled lab Asset and a time-limited drill Authorization before launching a Fire Drill. This preview supports lab jobs only; host TLS/SSH scanning remains in the legacy deployment. Database and Redis use separate named volumes. Existing host reports are not migrated automatically. Initial builds need internet access. Web has a frontend network; complete egress isolation is not verified. Do not expose this preview publicly without TLS and a security review.
