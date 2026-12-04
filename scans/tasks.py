@@ -1,0 +1,32 @@
+import json, subprocess
+from celery import shared_task
+from django.db import transaction
+from django.conf import settings
+from .models import Scan,Job
+from assessment import assess
+from .audit import record_scan
+
+@shared_task(ignore_result=True)
+def execute_job(job_id):
+    if not Job.objects.filter(pk=job_id,status="queued").update(status="running"):
+        return
+    job=Job.objects.get(pk=job_id)
+    try:
+        base=["docker","run","--rm","--cap-drop","ALL","--security-opt","no-new-privileges","--memory","256m","--cpus","1"]
+        if job.mode=="drill":
+            args=base+["--network","none","--entrypoint","python3","quantumagility:pqc-0.4","/app/fire_drill.py"]
+        elif job.mode=="tls":
+            args=base+["--network","host","quantumagility:pqc-0.4","tls","--target","localhost"]
+        elif job.mode=="ssh":
+            args=[str(settings.BASE_DIR/".venv/bin/python"),str(settings.BASE_DIR/"scanner.py"),"ssh","--target","localhost","--known-hosts",str(settings.BASE_DIR/"reports/local-known-hosts")]
+        else:
+            raise ValueError("Invalid mode")
+        p=subprocess.run(args,capture_output=True,text=True,timeout=150,check=True,cwd=settings.BASE_DIR)
+        report=json.loads(p.stdout)
+        assessment=assess(report) if job.mode!="drill" else {}
+        with transaction.atomic():
+            scan=Scan.objects.create(mode=job.mode,target="isolated-lab" if job.mode=="drill" else "localhost",evidence=report,assessment=assessment)
+            record_scan(scan)
+            Job.objects.filter(pk=job_id).update(status="completed",scan=scan)
+    except Exception as exc:
+        Job.objects.filter(pk=job_id).update(status="failed",error=type(exc).__name__)

@@ -1,0 +1,26 @@
+from django.contrib.admin.views.decorators import staff_member_required
+from django.views.decorators.http import require_POST
+from django.shortcuts import redirect
+from django.http import HttpResponseBadRequest
+from django.db import transaction
+from .models import Job
+from .tasks import execute_job
+
+@staff_member_required
+@require_POST
+def launch(request):
+    mode=request.POST.get("mode")
+    if mode not in ("tls","ssh","drill"):
+        return HttpResponseBadRequest("Invalid mode")
+    with transaction.atomic():
+        from django.db import connection
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(60401)")
+        if Job.objects.filter(status__in=["queued","running"]).exists():
+            return HttpResponseBadRequest("A job is already active")
+        job=Job.objects.create(mode=mode)
+    try:
+        execute_job.delay(job.pk)
+    except Exception:
+        Job.objects.filter(pk=job.pk,status="queued").update(status="failed",error="Queue unavailable")
+    return redirect("/")

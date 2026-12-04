@@ -20,3 +20,8 @@ STATIC_ROOT=BASE_DIR/"staticfiles"
 DEFAULT_AUTO_FIELD="django.db.models.BigAutoField"
 LOGIN_URL="/admin/login/"
 REST_FRAMEWORK={"DEFAULT_PERMISSION_CLASSES":["rest_framework.permissions.IsAdminUser"],"DEFAULT_AUTHENTICATION_CLASSES":["rest_framework.authentication.SessionAuthentication"]}
+
+CELERY_BROKER_URL=os.environ["QA_BROKER_URL"]
+CELERY_TASK_IGNORE_RESULT=True
+CELERY_WORKER_PREFETCH_MULTIPLIER=1
+CELERY_TASK_TIME_LIMIT=180

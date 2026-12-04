@@ -10,3 +10,9 @@ services:
     volumes:
       - ./data/postgres:/var/lib/postgresql/data
     restart: unless-stopped
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "${QA_REDIS_PASSWORD:?required}"]
+    ports:
+      - "127.0.0.1:16389:6379"
+    restart: unless-stopped

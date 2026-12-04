@@ -5,3 +5,6 @@ from scans.views import ScanViewSet,dashboard
 router=DefaultRouter()
 router.register("scans",ScanViewSet)
 urlpatterns=[path("",dashboard),path("admin/",admin.site.urls),path("api/",include(router.urls))]
+
+from scans.job_views import launch
+urlpatterns += [path("jobs/launch/",launch)]

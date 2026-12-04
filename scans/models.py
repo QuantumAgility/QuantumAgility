@@ -7,3 +7,7 @@ class Scan(models.Model):
     assessment=models.JSONField(default=dict)
     class Meta:
         ordering=["-created"]
+
+from .jobs import Job
+
+from .audit import Asset,EvidenceRecord
