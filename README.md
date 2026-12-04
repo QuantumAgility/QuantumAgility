@@ -59,3 +59,7 @@ python3 assessment.py reports/tls-v02.json
 2. Connect lab-only Fire Drill evidence to an *explicitly separate* lab agility metric (never a production score).
 3. Export sanitized CBOM and build Django API + dashboard.
 4. Add constrained, authorized target scope and queue isolation.
+
+## License and privacy
+
+QuantumAgility is licensed under AGPL-3.0-only (see LICENSE). The project is designed for self-hosted local processing, without mandatory cloud services or telemetry. See PRIVACY.md for the policy and current limitations.
