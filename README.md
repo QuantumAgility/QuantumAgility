@@ -83,3 +83,7 @@ Run `python validation_lab.py` with OpenSSL 3.5+ or use the self-hosted image wi
 ## Cross-implementation validation (0.11.0)
 
 Build the selfhost image first, then `docker build -f Dockerfile.cross -t quantumagility:cross-0.11 .` and run `docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges quantumagility:cross-0.11`. The Go standard-library TLS client and OpenSSL client each attempt a single allowed group against three loopback OpenSSL fixtures. Explicit handshake rejection is distinguished from inconclusive errors. The Go client intentionally skips certificate trust for these ephemeral fixtures only. This is interoperability evidence, not independent certification or wire-level verification.
+
+## Wire-level verification (0.12.0)
+
+After building the selfhost image, run `docker build -f Dockerfile.wire -t quantumagility:wire-0.12 .` and `docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges quantumagility:wire-0.12`. A bounded loopback TCP relay captures TLS byte streams from both clients. The parser reads ClientHello supported_groups/key_share, ServerHello selected group/version and plaintext alerts. Raw streams are base64 encoded with SHA-256 hashes. This is not packet capture, full TLS validation, or independent certification. Only two group identifiers are currently classified; malformed and incomplete stream handling requires further validation. Keep evidence local.
