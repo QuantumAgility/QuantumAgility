@@ -14,3 +14,7 @@ staticfiles
 *.crt
 *.db
 *.sqlite3
+
+secrets
+*.p12
+*.pfx
