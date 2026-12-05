@@ -1,0 +1,73 @@
+"""Local operator-trusted registry. Retired keys verify history; revoked keys never verify."""
+import json, os, tempfile, base64, fcntl
+from pathlib import Path
+from datetime import datetime, timezone
+from contextlib import contextmanager
+from pq_signing import identity, public_der, POLICIES, export, verify
+from evidence_bundle import canonical, read, crypto, sha
+
+def now(): return datetime.now(timezone.utc).isoformat()
+class Registry:
+    def __init__(self,path):
+        self.path=Path(path)
+    @contextmanager
+    def edit(self):
+        self.path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        with open(str(self.path)+".lock","a") as lock:
+            os.chmod(lock.name,0o600); fcntl.flock(lock,fcntl.LOCK_EX)
+            state=self.load()
+            yield state
+            fd,tmp=tempfile.mkstemp(dir=self.path.parent)
+            try:
+                with os.fdopen(fd,"wb") as f: f.write(canonical(state)); f.flush(); os.fsync(f.fileno())
+                os.replace(tmp,self.path)
+            finally:
+                if os.path.exists(tmp): os.unlink(tmp)
+    def load(self):
+        return json.loads(read(self.path)) if self.path.exists() else {"schema":"qa-key-registry-1","policy":"dual-v1","keys":{},"events":[]}
+    def register(self,alg,public):
+        kid=identity(public,alg); der=public_der(public)
+        with self.edit() as s:
+            if kid in s["keys"]: raise ValueError("duplicate key")
+            s["keys"][kid]={"algorithm":alg,"public_der":base64.b64encode(der).decode(),"status":"staged","created":now()}
+            s["events"].append({"action":"register","key":kid,"at":now()})
+        return kid
+    def activate(self,kid):
+        with self.edit() as s:
+            k=s["keys"][kid]
+            if k["status"] not in ("staged","retired"): raise ValueError("cannot activate")
+            for old,v in s["keys"].items():
+                if v["algorithm"]==k["algorithm"] and v["status"]=="active":
+                    v["status"]="retired"; s["events"].append({"action":"retire","key":old,"at":now()})
+            k["status"]="active"; s["events"].append({"action":"activate","key":kid,"at":now()})
+    def revoke(self,kid,reason):
+        if not reason.strip(): raise ValueError("reason required")
+        with self.edit() as s:
+            s["keys"][kid]["status"]="revoked"
+            s["events"].append({"action":"revoke","key":kid,"reason":reason,"at":now()})
+    def set_policy(self,policy):
+        if policy not in POLICIES: raise ValueError("policy")
+        with self.edit() as s:
+            for a in POLICIES[policy]:
+                if sum(k["algorithm"]==a and k["status"]=="active" for k in s["keys"].values())!=1: raise ValueError("missing active key")
+            s["policy"]=policy; s["events"].append({"action":"policy","policy":policy,"at":now()})
+    def sign(self,report,environment,keys,output):
+        s=self.load(); policy=s["policy"]
+        for a in POLICIES[policy]:
+            kid=identity(keys[a],a,True); k=s["keys"][kid]
+            if k["status"]!="active" or k["algorithm"]!=a: raise ValueError("not active")
+        return export(report,environment,keys,output,policy)
+    def verify(self,bundle,required_policy="dual-v1"):
+        s=self.load(); m=json.loads(read(bundle))["manifest"]
+        if m["policy"]!=required_policy: raise ValueError("policy mismatch")
+        with tempfile.TemporaryDirectory() as tmp:
+            keys={}
+            for a in POLICIES[required_policy]:
+                kid=m["signers"][a]; k=s["keys"][kid]
+                if k["algorithm"]!=a or k["status"] not in ("active","retired"): raise ValueError("untrusted key status")
+                der=base64.b64decode(k["public_der"],validate=True)
+                if sha(der)!=kid: raise ValueError("registry key mismatch")
+                p=Path(tmp)/a; p.write_bytes(der)
+                pem=crypto(["pkey","-pubin","-inform","DER","-in",str(p),"-pubout"])
+                p.write_bytes(pem); keys[a]=p
+            return verify(bundle,keys,required_policy)
