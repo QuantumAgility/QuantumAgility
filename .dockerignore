@@ -18,3 +18,5 @@ staticfiles
 secrets
 *.p12
 *.pfx
+
+assurance-local

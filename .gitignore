@@ -23,3 +23,5 @@ data/
 
 staticfiles/
 *.pid
+
+assurance-local/

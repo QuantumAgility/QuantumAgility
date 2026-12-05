@@ -8,3 +8,5 @@ urlpatterns=[path("",dashboard),path("admin/",admin.site.urls),path("api/",inclu
 
 from scans.job_views import launch
 urlpatterns += [path("jobs/launch/",launch)]
+from scans.assurance_views import assurance
+urlpatterns += [path("assurance/<str:section>/",assurance)]
