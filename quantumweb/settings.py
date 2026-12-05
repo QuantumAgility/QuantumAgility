@@ -27,3 +27,11 @@ CELERY_WORKER_PREFETCH_MULTIPLIER=1
 CELERY_TASK_TIME_LIMIT=180
 
 QA_CONTAINER_MODE=os.getenv("QA_CONTAINER_MODE")=="1"
+
+INSTALLED_APPS += ['django_otp','django_otp.plugins.otp_totp','django_otp.plugins.otp_static','two_factor']
+MIDDLEWARE.insert(MIDDLEWARE.index('django.contrib.auth.middleware.AuthenticationMiddleware')+1,'django_otp.middleware.OTPMiddleware')
+MIDDLEWARE.insert(MIDDLEWARE.index('django_otp.middleware.OTPMiddleware')+1,'quantumweb.security.AdminOTPRequired')
+LOGIN_URL='two_factor:login'
+LOGIN_REDIRECT_URL='/'
+TWO_FACTOR_PATCH_ADMIN=True
+TWO_FACTOR_ISSUER='QuantumAgility'

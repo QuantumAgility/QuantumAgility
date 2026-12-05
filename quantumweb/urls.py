@@ -15,3 +15,5 @@ urlpatterns += [path("workspace/<str:section>/",workspace),path("reports/<int:pk
 
 from django.contrib.auth.views import LogoutView
 urlpatterns += [path("logout/", LogoutView.as_view(next_page="/admin/login/"), name="logout")]
+from two_factor.urls import urlpatterns as otp_urls
+urlpatterns += [path('', include(otp_urls))]
