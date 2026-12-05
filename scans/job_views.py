@@ -5,12 +5,13 @@ from django.http import HttpResponseBadRequest
 from django.db import transaction
 from .models import Job,Authorization
 from .tasks import execute_job
+from .authorization import LAB_MODES
 
 @staff_member_required
 @require_POST
 def launch(request):
     mode=request.POST.get("mode")
-    if mode not in ("tls","ssh","drill"):
+    if mode not in ("tls","ssh",*LAB_MODES):
         return HttpResponseBadRequest("Invalid mode")
     with transaction.atomic():
         from django.db import connection

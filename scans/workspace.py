@@ -1,10 +1,11 @@
 from django.contrib.admin.views.decorators import staff_member_required
 from django.shortcuts import render,get_object_or_404,redirect
-from django.http import Http404,HttpResponseForbidden
+from django.http import Http404,HttpResponseForbidden,JsonResponse
 from django import forms
 from django.conf import settings
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
+from .authorization import LAB_MODES
 from .models import Asset,Authorization,Methodology,EvidenceRecord,Scan
 
 class AssetForm(forms.ModelForm):
@@ -19,10 +20,10 @@ class AuthorizationForm(forms.ModelForm):
     def __init__(self,*a,**kw):
         super().__init__(*a,**kw)
         self.fields["asset"].queryset=Asset.objects.filter(enabled=True)
-        if settings.QA_CONTAINER_MODE: self.fields["mode"].choices=[("drill","Fire Drill")]
+        if settings.QA_CONTAINER_MODE: self.fields["mode"].choices=[(v,l) for v,l in self.fields["mode"].choices if v in LAB_MODES]
     def clean(self):
         d=super().clean(); a=d.get("asset"); m=d.get("mode"); t=d.get("valid_until")
-        if a and m and (a.scope!=("lab" if m=="drill" else "local") or (settings.QA_CONTAINER_MODE and m!="drill")): raise forms.ValidationError("Scope or mode not supported")
+        if a and m and (a.scope!=("lab" if m in LAB_MODES else "local") or (settings.QA_CONTAINER_MODE and m not in LAB_MODES)): raise forms.ValidationError("Scope or mode not supported")
         if t and t<=timezone.now(): raise forms.ValidationError("Expiry must be in the future")
         return d
 @staff_member_required
@@ -45,6 +46,12 @@ def workspace(request,section):
             obj.save();return redirect("/workspace/"+section+"/")
     rows=model.objects.order_by("-pk")[:100]
     return render(request,"workspace.html",{"section":section,"rows":rows,"form":form})
+@staff_member_required
+def download(request,pk):
+    scan=get_object_or_404(Scan,pk=pk)
+    response=JsonResponse(scan.evidence)
+    response["Content-Disposition"]=f"attachment; filename=qa-report-{pk}.json"
+    return response
 @staff_member_required
 def report(request,pk):
     scan=get_object_or_404(Scan,pk=pk)

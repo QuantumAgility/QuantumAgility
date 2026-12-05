@@ -6,6 +6,7 @@ from .models import Scan,Job
 from assessment import assess
 from .audit import record_scan
 from .methodology import record_methods
+from .authorization import LAB_MODES
 
 @shared_task(ignore_result=True)
 def execute_job(job_id):
@@ -19,8 +20,8 @@ def execute_job(job_id):
         snapshot["requested_by_id"]=job.requested_by_id
         base=["docker","run","--rm","--cap-drop","ALL","--security-opt","no-new-privileges","--memory","256m","--cpus","1"]
         if settings.QA_CONTAINER_MODE:
-            if job.mode!="drill": raise PermissionError("Container mode supports lab only")
-            args=[sys.executable,str(settings.BASE_DIR/"fire_drill.py")]
+            if job.mode not in LAB_MODES: raise PermissionError("Container mode supports lab only")
+            args=[sys.executable,str(settings.BASE_DIR/"fire_drill.py")] if job.mode=="drill" else [sys.executable,str(settings.BASE_DIR/"lab_pipeline.py"),job.mode]
         elif job.mode=="drill":
             args=base+["--network","none","--entrypoint","python3","quantumagility:pqc-0.4","/app/fire_drill.py"]
         elif job.mode=="tls":
@@ -31,9 +32,9 @@ def execute_job(job_id):
             raise ValueError("Invalid mode")
         p=subprocess.run(args,capture_output=True,text=True,timeout=150,check=True,cwd=settings.BASE_DIR)
         report=json.loads(p.stdout)
-        assessment=assess(report) if job.mode!="drill" else {}
+        assessment=assess(report) if job.mode in ("tls","ssh") else {}
         with transaction.atomic():
-            scan=Scan.objects.create(mode=job.mode,target="isolated-lab" if job.mode=="drill" else "localhost",evidence=report,assessment=assessment)
+            scan=Scan.objects.create(mode=job.mode,target="isolated-lab" if job.mode in LAB_MODES else "localhost",evidence=report,assessment=assessment)
             record_methods(scan)
             record_scan(scan,asset=job.authorization.asset,authorization_snapshot=snapshot)
             Job.objects.filter(pk=job_id).update(status="completed",scan=scan)

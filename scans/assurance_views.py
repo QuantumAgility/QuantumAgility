@@ -6,6 +6,7 @@ from django.http import Http404
 from evidence_bundle import read, replay, verify
 from pq_signing import verify as pq_verify
 import json
+from .models import Authorization,Job
 REPORTS={"validation":"validation-v010.json","cross":"cross-v011.json","wire":"wire-v012.json","keys":"key-lifecycle-v015.json"}
 @staff_member_required
 @require_safe
@@ -23,4 +24,5 @@ def assurance(request,section):
         else: raise Http404()
     except Http404: raise
     except Exception as exc: error=type(exc).__name__
-    return render(request,"assurance.html",{"section":section,"data":json.dumps(data,indent=2) if data is not None else None,"error":error})
+    mode={"evidence":"signing"}.get(section,section)
+    return render(request,"assurance.html",{"mode":mode,"authorizations":[a for a in Authorization.objects.filter(mode=mode).select_related("asset") if a.permits(mode)],"jobs":Job.objects.filter(mode=mode)[:20],"section":section,"data":json.dumps(data,indent=2) if data is not None else None,"error":error})
