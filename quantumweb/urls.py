@@ -10,3 +10,5 @@ from scans.job_views import launch
 urlpatterns += [path("jobs/launch/",launch)]
 from scans.assurance_views import assurance
 urlpatterns += [path("assurance/<str:section>/",assurance)]
+from scans.workspace import workspace,report
+urlpatterns += [path("workspace/<str:section>/",workspace),path("reports/<int:pk>/",report)]

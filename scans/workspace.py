@@ -1,0 +1,52 @@
+from django.contrib.admin.views.decorators import staff_member_required
+from django.shortcuts import render,get_object_or_404,redirect
+from django.http import Http404,HttpResponseForbidden
+from django import forms
+from django.conf import settings
+from django.utils import timezone
+from django.views.decorators.http import require_http_methods
+from .models import Asset,Authorization,Methodology,EvidenceRecord,Scan
+
+class AssetForm(forms.ModelForm):
+    class Meta:
+        model=Asset
+        fields=("name","scope","authorization_note","enabled")
+class AuthorizationForm(forms.ModelForm):
+    class Meta:
+        model=Authorization
+        fields=("asset","mode","reference","valid_until")
+        widgets={"valid_until":forms.DateTimeInput(attrs={"type":"datetime-local"})}
+    def __init__(self,*a,**kw):
+        super().__init__(*a,**kw)
+        self.fields["asset"].queryset=Asset.objects.filter(enabled=True)
+        if settings.QA_CONTAINER_MODE: self.fields["mode"].choices=[("drill","Fire Drill")]
+    def clean(self):
+        d=super().clean(); a=d.get("asset"); m=d.get("mode"); t=d.get("valid_until")
+        if a and m and (a.scope!=("lab" if m=="drill" else "local") or (settings.QA_CONTAINER_MODE and m!="drill")): raise forms.ValidationError("Scope or mode not supported")
+        if t and t<=timezone.now(): raise forms.ValidationError("Expiry must be in the future")
+        return d
+@staff_member_required
+@require_http_methods(["GET","HEAD","POST"])
+def workspace(request,section):
+    models={"assets":Asset,"authorizations":Authorization,"methodology":Methodology,"audit":EvidenceRecord,"reports":Scan}
+    if section not in models: raise Http404()
+    model=models[section]; can_view=request.user.is_superuser or request.user.has_perm("scans.view_"+model._meta.model_name)
+    if section!="reports" and not can_view: return HttpResponseForbidden()
+    form=None
+    if section=="assets" and request.user.has_perm("scans.add_asset"): form=AssetForm(request.POST if request.method=="POST" else None)
+    if section=="authorizations" and request.user.is_superuser: form=AuthorizationForm(request.POST if request.method=="POST" else None)
+    if request.method=="POST":
+        if section=="authorizations" and request.user.is_superuser and "revoke" in request.POST:
+            a=get_object_or_404(Authorization,pk=request.POST["revoke"]); a.revoked=True;a.save(update_fields=["revoked"]);return redirect("/workspace/authorizations/")
+        if form is None: return HttpResponseForbidden()
+        if form.is_valid():
+            obj=form.save(commit=False)
+            if section=="authorizations": obj.approved_by=request.user
+            obj.save();return redirect("/workspace/"+section+"/")
+    rows=model.objects.order_by("-pk")[:100]
+    return render(request,"workspace.html",{"section":section,"rows":rows,"form":form})
+@staff_member_required
+def report(request,pk):
+    scan=get_object_or_404(Scan,pk=pk)
+    import json
+    return render(request,"report.html",{"scan":scan,"raw":json.dumps(scan.evidence,indent=2),"methods":scan.methodresult_set.select_related("method")})
