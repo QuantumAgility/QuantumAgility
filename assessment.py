@@ -63,5 +63,6 @@ def assess(report):
 
 def main():
     p=argparse.ArgumentParser(); p.add_argument("report",type=Path); a=p.parse_args()
-    print(json.dumps(assess(json.loads(a.report.read_text())),indent=2))
+    from strict_json import strict_loads
+    print(json.dumps(assess(strict_loads(a.report.read_bytes())),indent=2))
 if __name__=="__main__": main()

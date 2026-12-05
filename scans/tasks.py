@@ -1,4 +1,6 @@
-import json, subprocess, sys
+import logging, subprocess, sys
+from boundedproc import minimal_env, run_bounded
+from strict_json import strict_loads
 from celery import shared_task
 from django.db import transaction
 from django.conf import settings
@@ -12,8 +14,18 @@ from .targets import target_config
 from sshkeys import canonical_host_key, known_hosts_file
 from contextlib import nullcontext
 
+logger=logging.getLogger(__name__)
+# Scanner ve lab çıktısı JSON'dur; bu sınırın üstü hatalı veya kötü niyetli kabul edilir
+MAX_REPORT_BYTES=8*1024*1024
+SUBPROCESS_TIMEOUT=150
+
 @shared_task(ignore_result=True)
 def execute_job(job_id):
+    # Task argümanı JSON ile gelir; yalnızca pozitif tamsayı job ID kabul edilir (bool, str, float reddedilir)
+    if type(job_id) is not int or job_id<=0:
+        logger.warning("execute_job rejected invalid job id type=%s",type(job_id).__name__)
+        return
+    # Atomik claim: aynı mesaj iki kez teslim edilse bile yalnızca bir worker queued -> running geçişini yapar
     if not Job.objects.filter(pk=job_id,status="queued").update(status="running"):
         return
     job=Job.objects.get(pk=job_id)
@@ -81,8 +93,12 @@ def execute_job(job_id):
         with keyfile as known_hosts:
             if known_hosts:
                 args+=['--known-hosts',known_hosts]
-            p=subprocess.run(args,capture_output=True,text=True,timeout=150,check=True,cwd=settings.BASE_DIR)
-        report=json.loads(p.stdout)
+            # Alt sürece gizli bilgi içeren ortam (DB parolası, broker URL, secret key) aktarılmaz
+            env=minimal_env({"QA_SCANNER_WORKER":"1"} if settings.QA_SCANNER_WORKER else None)
+            p=run_bounded(args,timeout=SUBPROCESS_TIMEOUT,max_bytes=MAX_REPORT_BYTES,env=env,cwd=settings.BASE_DIR)
+            if p.returncode!=0:
+                raise subprocess.CalledProcessError(p.returncode,args[:3])
+        report=strict_loads(p.stdout)
         assessment=assess(report) if job.mode in ("tls","ssh") else {}
         with transaction.atomic():
             scan=Scan.objects.create(mode=job.mode,target=(f"{target['ip']}:{target['port']}" if remote else "isolated-lab" if job.mode in LAB_MODES else "localhost"),evidence=report,assessment=assessment)

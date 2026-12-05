@@ -82,7 +82,7 @@ class SSHAuthorizationTests(TestCase):
         report=subprocess.CompletedProcess([],0,json.dumps({'version':'0.2.0','mode':'ssh','result':{}}),'')
         seen,fake=self.capture_run(result=report)
         job=self.job()
-        with patch('scans.tasks.subprocess.run',side_effect=fake):
+        with patch('scans.tasks.run_bounded',side_effect=fake):
             execute_job(job.pk)
         job.refresh_from_db()
         self.assertEqual(job.status,'completed',job.error)
@@ -97,7 +97,7 @@ class SSHAuthorizationTests(TestCase):
             with self.subTest(error=type(error).__name__):
                 seen,fake=self.capture_run(error=error)
                 job=self.job()
-                with patch('scans.tasks.subprocess.run',side_effect=fake):
+                with patch('scans.tasks.run_bounded',side_effect=fake):
                     execute_job(job.pk)
                 job.refresh_from_db()
                 self.assertEqual(job.status,'failed')
@@ -106,7 +106,7 @@ class SSHAuthorizationTests(TestCase):
     def test_worker_rejects_key_changed_after_job_creation(self):
         job=self.job()
         self.asset.ssh_host_key=new_key(); self.asset.save()
-        with patch('scans.tasks.subprocess.run') as run:
+        with patch('scans.tasks.run_bounded') as run:
             execute_job(job.pk)
         job.refresh_from_db()
         self.assertEqual(job.status,'failed')
@@ -121,7 +121,7 @@ class SSHAuthorizationTests(TestCase):
         Authorization.objects.filter(pk=self.auth.pk).update(target_snapshot=forged)
         with patch.object(Authorization,'review',return_value=(True,'')), \
              patch('scans.tasks.target_config',return_value=forged), \
-             patch('scans.tasks.subprocess.run') as run:
+             patch('scans.tasks.run_bounded') as run:
             execute_job(job.pk)
         job.refresh_from_db()
         self.assertEqual(job.status,'failed')

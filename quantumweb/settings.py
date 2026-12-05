@@ -25,6 +25,19 @@ CELERY_BROKER_URL=os.environ["QA_BROKER_URL"]
 CELERY_TASK_IGNORE_RESULT=True
 CELERY_WORKER_PREFETCH_MULTIPLIER=1
 CELERY_TASK_TIME_LIMIT=180
+# Yalnızca JSON: pickle vb. serializer'lar broker'a yazabilen birine kod çalıştırma imkânı verir
+CELERY_TASK_SERIALIZER="json"
+CELERY_ACCEPT_CONTENT=["json"]
+CELERY_RESULT_SERIALIZER="json"
+CELERY_RESULT_ACCEPT_CONTENT=["json"]
+CELERY_EVENT_SERIALIZER="json"
+# Lab işleri varsayılan kuyruğa, remote taramalar yalnızca açıkça "scanner" kuyruğuna gider (job_views.launch)
+CELERY_TASK_DEFAULT_QUEUE="celery"
+# Broker'a yazabilen biri remote-control komutlarıyla (add_consumer, shutdown, rate_limit) worker'ı
+# yönlendiremesin; uygulama bu özelliği kullanmıyor. Task olayları da kapalı tutulur.
+CELERY_WORKER_ENABLE_REMOTE_CONTROL=False
+CELERY_WORKER_SEND_TASK_EVENTS=False
+CELERY_TASK_SEND_SENT_EVENT=False
 
 QA_CONTAINER_MODE=os.getenv("QA_CONTAINER_MODE")=="1"
 

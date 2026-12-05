@@ -29,7 +29,7 @@ class AuthorizationTests(TestCase):
         job=Job.objects.get()
         self.assertEqual(job.requested_by,self.user)
         delay.assert_called_once_with(job.pk)
-    @patch("scans.tasks.subprocess.run")
+    @patch("scans.tasks.run_bounded")
     def test_worker_rechecks_revocation(self,run):
         job=Job.objects.create(mode="drill",authorization=self.auth,requested_by=self.user)
         self.auth.revoked=True

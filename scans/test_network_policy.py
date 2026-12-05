@@ -50,7 +50,7 @@ class PolicyFixtures(TestCase):
     def run_job(self,auth,result=None):
         job=Job.objects.create(mode=auth.mode,authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
         report=result or subprocess.CompletedProcess([],0,json.dumps({'version':'0.2.0','mode':auth.mode,'result':{}}),'')
-        with patch('scans.tasks.subprocess.run',return_value=report) as run, patch('scans.tasks.assess',return_value={}), \
+        with patch('scans.tasks.run_bounded',return_value=report) as run, patch('scans.tasks.assess',return_value={}), \
              patch('scans.tasks.record_methods'), patch('scans.tasks.record_scan'):
             execute_job(job.pk)
         job.refresh_from_db()
@@ -171,7 +171,7 @@ class NetworkPolicyIntegrationTests(PolicyFixtures):
         auth=self.authorize(self.asset(PRIVATE_IP)); self.approve(auth)
         job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
         auth.private_network_revoked=True; auth.save()
-        with patch('scans.tasks.subprocess.run') as run:
+        with patch('scans.tasks.run_bounded') as run:
             execute_job(job.pk)
         job.refresh_from_db()
         self.assertEqual(job.status,'failed'); self.assertIn('revoked',job.error); run.assert_not_called()
@@ -180,7 +180,7 @@ class NetworkPolicyIntegrationTests(PolicyFixtures):
         auth=self.authorize(self.asset(GLOBAL_IP))
         job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
         stricter=policy_file(self,protected_networks=[*TEST_POLICY['protected_networks'],{'network':'9.9.9.0/24','label':'newly protected'}])
-        with override_settings(QA_NETWORK_POLICY=stricter), patch('scans.tasks.subprocess.run') as run:
+        with override_settings(QA_NETWORK_POLICY=stricter), patch('scans.tasks.run_bounded') as run:
             execute_job(job.pk)
         job.refresh_from_db()
         self.assertEqual(job.status,'failed'); self.assertIn('protected',job.error); run.assert_not_called()
@@ -188,7 +188,7 @@ class NetworkPolicyIntegrationTests(PolicyFixtures):
     def test_worker_fails_closed_without_policy(self):
         auth=self.authorize(self.asset(GLOBAL_IP))
         job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
-        with override_settings(QA_NETWORK_POLICY=''), patch('scans.tasks.subprocess.run') as run:
+        with override_settings(QA_NETWORK_POLICY=''), patch('scans.tasks.run_bounded') as run:
             execute_job(job.pk)
         job.refresh_from_db()
         self.assertEqual(job.status,'failed'); run.assert_not_called()
@@ -198,7 +198,7 @@ class NetworkPolicyIntegrationTests(PolicyFixtures):
             auth=self.authorize(self.asset(GLOBAL_IP,name=f'exp-{list(change)[0]}'))
             job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
             Authorization.objects.filter(pk=auth.pk).update(**change)
-            with self.subTest(change=list(change)), patch('scans.tasks.subprocess.run') as run:
+            with self.subTest(change=list(change)), patch('scans.tasks.run_bounded') as run:
                 execute_job(job.pk)
                 job.refresh_from_db()
                 self.assertEqual(job.status,'failed'); run.assert_not_called()
@@ -208,7 +208,7 @@ class NetworkPolicyIntegrationTests(PolicyFixtures):
         legacy={'ip':GLOBAL_IP,'port':443,'protocol':'tls','server_name':'','ssh_host_key':''}
         Authorization.objects.filter(pk=auth.pk).update(target_snapshot=legacy)
         job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot={'target':legacy})
-        with patch('scans.tasks.subprocess.run') as run:
+        with patch('scans.tasks.run_bounded') as run:
             execute_job(job.pk)
         job.refresh_from_db()
         self.assertTrue(job.error.startswith('ReauthorizationRequired: legacy target snapshot'),job.error)
@@ -305,7 +305,7 @@ class NetworkAuthorizationRefinementTests(PolicyFixtures):
         auth=self.authorize(self.asset(GLOBAL_IP))
         job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
         report=subprocess.CompletedProcess([],0,json.dumps({'version':'0.2.0','mode':'tls','result':{}}),'')
-        with patch('scans.tasks.subprocess.run',return_value=report) as run, patch('scans.tasks.assess',return_value={}), \
+        with patch('scans.tasks.run_bounded',return_value=report) as run, patch('scans.tasks.assess',return_value={}), \
              patch('scans.tasks.record_methods'), patch('scans.tasks.record_scan') as record:
             execute_job(job.pk)
         job.refresh_from_db(); self.assertEqual(job.status,'completed',job.error)
@@ -321,7 +321,7 @@ class NetworkAuthorizationRefinementTests(PolicyFixtures):
         job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
         # Hedefi etkilemeyen ama dosyayı değiştiren bir politika güncellemesi
         changed=policy_file(self,comment='edited after job was queued')
-        with override_settings(QA_NETWORK_POLICY=changed), patch('scans.tasks.subprocess.run') as run:
+        with override_settings(QA_NETWORK_POLICY=changed), patch('scans.tasks.run_bounded') as run:
             execute_job(job.pk)
         job.refresh_from_db()
         self.assertEqual(job.error,'ReauthorizationRequired: network policy changed since the job was queued')

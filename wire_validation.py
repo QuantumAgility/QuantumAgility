@@ -6,6 +6,14 @@ from fire_drill import command, free_loopback_port, wait_ready, stop_server
 from scanner import probe
 from validation_lab import CASES
 from wire_verify import Capture, classify, GROUPS
+from strict_json import strict_loads
+from boundedproc import run_bounded
+
+def go_probe(port,group):
+    """go-probe çıktısını boyut ve süre sınırıyla çalıştırır, katı JSON olarak çözer."""
+    p=run_bounded(["go-probe",str(port),group],timeout=10,max_bytes=1024*1024)
+    if p.returncode!=0: raise subprocess.CalledProcessError(p.returncode,["go-probe"])
+    return strict_loads(p.stdout)
 
 def validate():
     rows=[]
@@ -22,7 +30,7 @@ def validate():
                     with Capture(port) as ca:
                         a=probe(["openssl","s_client","-connect",f"127.0.0.1:{ca.port}","-tls1_3","-brief"],group)
                     with Capture(port) as cb:
-                        b=json.loads(subprocess.check_output(["go-probe",str(cb.port),group],timeout=10))
+                        b=go_probe(cb.port,group)
                     wa,wb=ca.evidence(),cb.evidence()
                     gid=next(k for k,v in GROUPS.items() if v==group)
                     wire=[classify(w,gid,expected) for w in (wa,wb)]
