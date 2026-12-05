@@ -1,15 +1,30 @@
-import ipaddress
 from django.core.exceptions import ValidationError
+from netpolicy import NetworkPolicyError, TargetDenied, classify, load_policy
 from sni import SNIError, normalize_server_name
 from sshkeys import HostKeyError, canonical_host_key
 
-def target_config(asset):
+TARGET_SCHEMA = 'qa-target-2'
+
+def network_policy():
+    """Güvenilir deployment yapılandırmasından ağ politikasını yükler; eksikse fail-closed."""
+    from django.conf import settings
+    if not settings.QA_NETWORK_POLICY:
+        raise ValidationError('Network policy is not configured; remote scanning is disabled.')
     try:
-        ip = ipaddress.ip_address(asset.target_ip or '')
-    except ValueError:
-        raise ValidationError('A pinned IPv4 address is required.')
-    if ip.version != 4 or ip.is_unspecified or ip.is_multicast or ip.is_link_local or ip.is_loopback or ip.is_reserved or ip == ipaddress.ip_address('255.255.255.255'):
-        raise ValidationError('Unsupported target address.')
+        return load_policy(settings.QA_NETWORK_POLICY)
+    except NetworkPolicyError as exc:
+        raise ValidationError(f'Network policy is invalid: {exc}')
+
+def target_config(asset):
+    """Remote hedefin doğrulanmış ve normalize edilmiş snapshot'ı.
+
+    Snapshot eşitliği yetkinin sürmesi için gereklidir: IP, port, protokol, SNI, SSH anahtarı,
+    parmak izi veya adres sınıfı (global/private) değişirse yetki geçersiz olur.
+    """
+    try:
+        decision = classify(asset.target_ip or '', network_policy())
+    except TargetDenied as exc:
+        raise ValidationError(f'Unsupported target address: {exc}.')
     if asset.protocol not in ('tls','ssh') or not asset.port or not 1 <= asset.port <= 65535:
         raise ValidationError('Protocol and port required.')
     # SNI kuralları sni.py'de; boş değer SNI gönderilmeyeceği anlamına gelir
@@ -26,4 +41,4 @@ def target_config(asset):
             raise ValidationError(f'Invalid SSH public host key: {exc}.')
         ssh_key, ssh_fingerprint = key.openssh, key.fingerprint
     # Snapshot şeması: anahtar veya parmak izi değişirse eşitlik bozulur ve yetki geçersiz olur
-    return {'ip':str(ip),'port':asset.port,'protocol':asset.protocol,'server_name':server_name or '','ssh_host_key':ssh_key,'ssh_host_key_sha256':ssh_fingerprint}
+    return {'snapshot_schema':TARGET_SCHEMA,'ip':str(decision.address),'port':asset.port,'protocol':asset.protocol,'address_class':decision.category,'server_name':server_name or '','ssh_host_key':ssh_key,'ssh_host_key_sha256':ssh_fingerprint}

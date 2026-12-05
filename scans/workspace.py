@@ -1,6 +1,6 @@
 from django.contrib.admin.views.decorators import staff_member_required
 from django.shortcuts import render,get_object_or_404,redirect
-from django.http import Http404,HttpResponseForbidden,JsonResponse
+from django.http import Http404,HttpResponseBadRequest,HttpResponseForbidden,JsonResponse
 from django import forms
 from django.conf import settings
 from django.utils import timezone
@@ -39,6 +39,9 @@ class AuthorizationForm(forms.ModelForm):
         elif a and m and (a.scope!=("lab" if m in LAB_MODES else "local") or (settings.QA_CONTAINER_MODE and m not in LAB_MODES)): raise forms.ValidationError("Scope or mode not supported")
         if t and t<=timezone.now(): raise forms.ValidationError("Expiry must be in the future")
         return d
+class PrivateApprovalForm(forms.Form):
+    justification=forms.CharField(max_length=2000,widget=forms.Textarea(attrs={"rows":2}))
+    valid_until=forms.DateTimeField(widget=forms.DateTimeInput(attrs={"type":"datetime-local"}))
 @staff_member_required
 @require_http_methods(["GET","HEAD","POST"])
 def workspace(request,section):
@@ -52,6 +55,19 @@ def workspace(request,section):
     if request.method=="POST":
         if section=="authorizations" and request.user.is_superuser and "revoke" in request.POST:
             a=get_object_or_404(Authorization,pk=request.POST["revoke"]); a.revoked=True;a.save(update_fields=["revoked"]);return redirect("/workspace/authorizations/")
+        if section=="authorizations" and "approve_private" in request.POST:
+            # Private ağ izni yalnızca superuser tarafından, gerekçe ve süre ile verilir
+            if not request.user.is_superuser: return HttpResponseForbidden()
+            a=get_object_or_404(Authorization,pk=request.POST["approve_private"])
+            approval=PrivateApprovalForm(request.POST)
+            if not approval.is_valid(): return HttpResponseBadRequest("Justification and expiry are required")
+            try:
+                a.approve_private(request.user,approval.cleaned_data["justification"],approval.cleaned_data["valid_until"])
+            except (PermissionError,ValueError) as exc:
+                return HttpResponseBadRequest(str(exc))
+            return redirect("/workspace/authorizations/")
+        if section=="authorizations" and request.user.is_superuser and "revoke_private" in request.POST:
+            a=get_object_or_404(Authorization,pk=request.POST["revoke_private"]); a.private_network_revoked=True; a.save(update_fields=["private_network_revoked"]); return redirect("/workspace/authorizations/")
         if form is None: return HttpResponseForbidden()
         if form.is_valid():
             obj=form.save(commit=False)
@@ -62,7 +78,14 @@ def workspace(request,section):
                     obj.target_snapshot=target_config(obj.asset)
             obj.save();return redirect("/workspace/"+section+"/")
     rows=model.objects.order_by("-pk")[:100]
-    return render(request,"workspace.html",{"section":section,"rows":rows,"form":form})
+    if section=="authorizations":
+        # Durum her görüntülemede güncel politika ile yeniden hesaplanır
+        rows=list(rows)
+        for r in rows:
+            r.status_ok,r.status_reason=r.review(r.mode)
+            r.is_private=(r.target_snapshot or {}).get("address_class")=="private"
+            r.private_ok,r.private_reason=r.private_approval_status()
+    return render(request,"workspace.html",{"section":section,"rows":rows,"form":form,"private_form":PrivateApprovalForm() if section=="authorizations" and request.user.is_superuser else None})
 @staff_member_required
 def download(request,pk):
     scan=get_object_or_404(Scan,pk=pk)

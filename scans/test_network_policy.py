@@ -1,0 +1,248 @@
+"""Ağ politikası, private network onayı, eski snapshot'lar ve worker yeniden doğrulaması."""
+import json, subprocess, tempfile, os
+from datetime import timedelta
+from io import StringIO
+from unittest.mock import patch
+from django.core.exceptions import ValidationError
+from django.core.management import call_command
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from .models import Asset, Authorization, Job
+from .targets import target_config
+from .tasks import execute_job
+from .testing import GLOBAL_IP, PRIVATE_IP, TEST_POLICY, TEST_POLICY_PATH
+
+
+def policy_file(test, **changes):
+    document={**TEST_POLICY,**changes}
+    handle=tempfile.NamedTemporaryFile("w",suffix=".json",delete=False); json.dump(document,handle); handle.close()
+    test.addCleanup(os.unlink,handle.name)
+    return handle.name
+
+
+@override_settings(QA_ACTIVE_SCANNER=True, QA_SCANNER_WORKER=True, QA_NETWORK_POLICY=TEST_POLICY_PATH)
+class NetworkPolicyIntegrationTests(TestCase):
+    def setUp(self):
+        User=get_user_model()
+        self.superuser=User.objects.create_user(username='root-approver',is_staff=True,is_superuser=True)
+        self.staff=User.objects.create_user(username='staff-operator',is_staff=True)
+
+    def asset(self,ip,name=None,port=443,protocol='tls'):
+        return Asset.objects.create(name=name or f'asset-{ip}-{port}',scope='remote',enabled=True,target_ip=ip,protocol=protocol,port=port)
+
+    def authorize(self,asset,hours=2):
+        return Authorization.objects.create(asset=asset,mode=asset.protocol,approved_by=self.superuser,reference='synthetic test',
+                                            valid_until=timezone.now()+timedelta(hours=hours),target_snapshot=target_config(asset))
+
+    def approve(self,auth,hours=1,user=None):
+        auth.approve_private(user or self.superuser,'internal TLS inventory, ticket SYN-1',timezone.now()+timedelta(hours=hours))
+        auth.refresh_from_db()
+
+    def otp_login(self,user):
+        # Superuser sayfaları OTP doğrulanmış oturum gerektirir (AdminOTPRequired)
+        from django_otp import DEVICE_ID_SESSION_KEY
+        from django_otp.plugins.otp_totp.models import TOTPDevice
+        device=TOTPDevice.objects.create(user=user,name='test',confirmed=True)
+        self.client.force_login(user)
+        session=self.client.session; session[DEVICE_ID_SESSION_KEY]=device.persistent_id; session.save()
+
+    def test_superuser_without_otp_cannot_reach_workspace(self):
+        self.client.force_login(self.superuser)
+        self.assertNotEqual(self.client.get('/workspace/authorizations/').status_code,200)
+
+    def run_job(self,auth,result=None):
+        job=Job.objects.create(mode=auth.mode,authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
+        report=result or subprocess.CompletedProcess([],0,json.dumps({'version':'0.2.0','mode':auth.mode,'result':{}}),'')
+        with patch('scans.tasks.subprocess.run',return_value=report) as run, patch('scans.tasks.assess',return_value={}), \
+             patch('scans.tasks.record_methods'), patch('scans.tasks.record_scan'):
+            execute_job(job.pk)
+        job.refresh_from_db()
+        return job,run
+
+    # --- hedef sınıflandırması ----------------------------------------------------
+    def test_snapshot_records_address_class(self):
+        snapshot=target_config(self.asset(GLOBAL_IP))
+        self.assertEqual((snapshot['address_class'],snapshot['snapshot_schema']),('global','qa-target-2'))
+        self.assertEqual(target_config(self.asset(PRIVATE_IP))['address_class'],'private')
+
+    def test_forbidden_targets_rejected(self):
+        for ip in ('172.30.10.5','100.64.0.1','224.0.0.1','127.0.0.1','169.254.169.254','168.63.129.16','192.0.2.10','192.168.1.1'):
+            with self.subTest(ip=ip), self.assertRaises(ValidationError):
+                target_config(Asset(target_ip=ip,protocol='tls',port=443))
+
+    def test_missing_or_invalid_policy_fails_closed(self):
+        asset=self.asset(GLOBAL_IP); auth=self.authorize(asset)
+        for value in ('','/nonexistent/policy.json',policy_file(self,protected_networks=[])):
+            with self.subTest(policy=value), override_settings(QA_NETWORK_POLICY=value):
+                with self.assertRaisesRegex(ValidationError,'[Nn]etwork policy'):
+                    target_config(asset)
+                allowed,reason=auth.review()
+                self.assertFalse(allowed)
+                self.assertIn('policy',reason)
+
+    def test_private_approval_cannot_open_protected_subnet(self):
+        path=policy_file(self,private_networks=['172.16.0.0/12'])
+        with override_settings(QA_NETWORK_POLICY=path):
+            with self.assertRaises(ValidationError):
+                target_config(Asset(target_ip='172.30.10.5',protocol='tls',port=443))
+            self.assertEqual(target_config(Asset(target_ip='172.31.0.5',protocol='tls',port=443))['address_class'],'private')
+
+    # --- private onayı ------------------------------------------------------------
+    def test_private_asset_alone_grants_nothing(self):
+        auth=self.authorize(self.asset(PRIVATE_IP))
+        self.assertEqual(auth.review(),(False,'private network approval missing'))
+        self.approve(auth)
+        self.assertEqual(auth.review(),(True,''))
+        snap=auth.snapshot()['private_network']
+        self.assertTrue(snap['approved'])
+        self.assertEqual((snap['approved_by_id'],snap['target']),(self.superuser.pk,f'{PRIVATE_IP}:443'))
+
+    def test_private_approval_rules(self):
+        auth=self.authorize(self.asset(PRIVATE_IP),hours=2)
+        with self.assertRaises(PermissionError):
+            self.approve(auth,user=self.staff)
+        for justification,valid_until in (('  ',timezone.now()+timedelta(hours=1)),('x',timezone.now()-timedelta(minutes=1)),('x',timezone.now()+timedelta(hours=3))):
+            with self.subTest(justification=justification,valid_until=valid_until), self.assertRaises(ValueError):
+                auth.approve_private(self.superuser,justification,valid_until)
+        with self.assertRaises(ValueError):
+            self.approve(self.authorize(self.asset(GLOBAL_IP)))
+
+    def test_private_approval_expiry_revocation_and_demotion(self):
+        auth=self.authorize(self.asset(PRIVATE_IP)); self.approve(auth)
+        Authorization.objects.filter(pk=auth.pk).update(private_network_valid_until=timezone.now()-timedelta(seconds=1))
+        auth.refresh_from_db(); self.assertEqual(auth.review(),(False,'private network approval expired'))
+        self.approve(auth); auth.private_network_revoked=True; auth.save()
+        self.assertEqual(auth.review(),(False,'private network approval revoked'))
+        self.approve(auth); self.superuser.is_superuser=False; self.superuser.save()
+        auth.refresh_from_db(); self.assertFalse(auth.review()[0])
+
+    # --- hedef değişiklikleri ve eski snapshot'lar ------------------------------------
+    def test_target_change_invalidates_authorization(self):
+        for field,value in (('target_ip','9.9.9.11'),('port',8443),('protocol','ssh')):
+            asset=self.asset(GLOBAL_IP,name=f'change-{field}'); auth=self.authorize(asset)
+            setattr(asset,field,value); asset.save()
+            with self.subTest(field=field):
+                allowed,reason=auth.review()
+                self.assertFalse(allowed); self.assertTrue(reason)
+
+    def test_global_to_private_reclassification(self):
+        asset=self.asset(GLOBAL_IP); auth=self.authorize(asset)
+        asset.target_ip=PRIVATE_IP; asset.save()
+        self.assertFalse(auth.review()[0])
+
+    def test_legacy_tls_snapshot_requires_reauthorization(self):
+        asset=self.asset(GLOBAL_IP); auth=self.authorize(asset)
+        auth.target_snapshot={'ip':GLOBAL_IP,'port':443,'protocol':'tls','server_name':'','ssh_host_key':''}; auth.save()
+        allowed,reason=auth.review()
+        self.assertFalse(allowed); self.assertIn('legacy target snapshot',reason)
+
+    def test_sni_normalization_change_is_explained(self):
+        asset=self.asset(GLOBAL_IP); asset.server_name='fixture.example'; asset.save(); auth=self.authorize(asset)
+        auth.target_snapshot={**auth.target_snapshot,'server_name':'Fixture.Example'}; auth.save()
+        self.assertEqual(auth.review(),(False,'server name normalization changed the target; create a new authorization'))
+
+    # --- worker ------------------------------------------------------------------
+    def test_worker_global_target_args(self):
+        auth=self.authorize(self.asset(GLOBAL_IP))
+        job,run=self.run_job(auth)
+        self.assertEqual(job.status,'completed',job.error)
+        args=run.call_args.args[0]
+        self.assertEqual(args[args.index('--target')+1],GLOBAL_IP)
+        self.assertEqual(args[args.index('--port')+1],'443')
+        self.assertEqual(args[args.index('--network-policy')+1],TEST_POLICY_PATH)
+        self.assertNotIn('--allow-private',args)
+
+    def test_worker_private_requires_approval(self):
+        auth=self.authorize(self.asset(PRIVATE_IP))
+        job,run=self.run_job(auth)
+        self.assertEqual(job.status,'failed'); self.assertIn('private network approval missing',job.error)
+        run.assert_not_called()
+        self.approve(auth)
+        job,run=self.run_job(auth)
+        self.assertEqual(job.status,'completed',job.error)
+        self.assertIn('--allow-private',run.call_args.args[0])
+
+    def test_revoked_private_approval_blocks_queued_job(self):
+        auth=self.authorize(self.asset(PRIVATE_IP)); self.approve(auth)
+        job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
+        auth.private_network_revoked=True; auth.save()
+        with patch('scans.tasks.subprocess.run') as run:
+            execute_job(job.pk)
+        job.refresh_from_db()
+        self.assertEqual(job.status,'failed'); self.assertIn('revoked',job.error); run.assert_not_called()
+
+    def test_old_job_cannot_bypass_new_policy(self):
+        auth=self.authorize(self.asset(GLOBAL_IP))
+        job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
+        stricter=policy_file(self,protected_networks=[*TEST_POLICY['protected_networks'],{'network':'9.9.9.0/24','label':'newly protected'}])
+        with override_settings(QA_NETWORK_POLICY=stricter), patch('scans.tasks.subprocess.run') as run:
+            execute_job(job.pk)
+        job.refresh_from_db()
+        self.assertEqual(job.status,'failed'); self.assertIn('protected',job.error); run.assert_not_called()
+
+    def test_worker_fails_closed_without_policy(self):
+        auth=self.authorize(self.asset(GLOBAL_IP))
+        job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
+        with override_settings(QA_NETWORK_POLICY=''), patch('scans.tasks.subprocess.run') as run:
+            execute_job(job.pk)
+        job.refresh_from_db()
+        self.assertEqual(job.status,'failed'); run.assert_not_called()
+
+    def test_worker_rechecks_expiry_and_revocation(self):
+        for change in ({'revoked':True},{'valid_until':timezone.now()-timedelta(seconds=1)}):
+            auth=self.authorize(self.asset(GLOBAL_IP,name=f'exp-{list(change)[0]}'))
+            job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
+            Authorization.objects.filter(pk=auth.pk).update(**change)
+            with self.subTest(change=list(change)), patch('scans.tasks.subprocess.run') as run:
+                execute_job(job.pk)
+                job.refresh_from_db()
+                self.assertEqual(job.status,'failed'); run.assert_not_called()
+
+    def test_legacy_job_snapshot_rejected(self):
+        auth=self.authorize(self.asset(GLOBAL_IP))
+        legacy={'ip':GLOBAL_IP,'port':443,'protocol':'tls','server_name':'','ssh_host_key':''}
+        Authorization.objects.filter(pk=auth.pk).update(target_snapshot=legacy)
+        job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot={'target':legacy})
+        with patch('scans.tasks.subprocess.run') as run:
+            execute_job(job.pk)
+        job.refresh_from_db()
+        self.assertTrue(job.error.startswith('ReauthorizationRequired: legacy target snapshot'),job.error)
+        run.assert_not_called()
+
+    # --- arayüz ve yönetim komutu ----------------------------------------------------
+    def test_ui_shows_reauthorization_reason_and_private_approval(self):
+        legacy=self.authorize(self.asset(GLOBAL_IP))
+        Authorization.objects.filter(pk=legacy.pk).update(target_snapshot={'ip':GLOBAL_IP,'port':443,'protocol':'tls','server_name':'','ssh_host_key':''})
+        private=self.authorize(self.asset(PRIVATE_IP))
+        self.otp_login(self.superuser)
+        response=self.client.get('/workspace/authorizations/')
+        self.assertEqual(response.status_code,200)
+        page=response.content.decode()
+        self.assertIn('Requires reauthorization',page)
+        self.assertIn('legacy target snapshot',page)
+        self.assertIn('private network approval missing',page)
+        self.assertIn('Approve private network',page)
+        response=self.client.post('/workspace/authorizations/',{'approve_private':private.pk,'justification':'SYN-2','valid_until':(timezone.localtime()+timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M')})
+        self.assertEqual(response.status_code,302)
+        private.refresh_from_db(); self.assertTrue(private.review()[0])
+
+    def test_non_superuser_cannot_approve_private(self):
+        private=self.authorize(self.asset(PRIVATE_IP))
+        self.client.force_login(self.staff)
+        response=self.client.post('/workspace/authorizations/',{'approve_private':private.pk,'justification':'x','valid_until':'2099-01-01T00:00'})
+        self.assertIn(response.status_code,(302,403))
+        private.refresh_from_db(); self.assertIsNone(private.private_network_approved_by)
+
+    def test_review_command_is_idempotent_and_grants_nothing(self):
+        ok=self.authorize(self.asset(GLOBAL_IP)); private=self.authorize(self.asset(PRIVATE_IP))
+        out=StringIO(); call_command('review_authorizations','--dry-run',stdout=out)
+        self.assertIn('would update 1',out.getvalue())
+        private.refresh_from_db(); self.assertFalse(private.requires_reauthorization)
+        call_command('review_authorizations',stdout=StringIO())
+        out=StringIO(); call_command('review_authorizations',stdout=out)
+        self.assertIn('updated 0',out.getvalue())
+        private.refresh_from_db(); ok.refresh_from_db()
+        self.assertEqual((private.requires_reauthorization,private.reauthorization_reason),(True,'private network approval missing'))
+        self.assertFalse(ok.requires_reauthorization)
+        self.assertIsNone(private.private_network_approved_by)

@@ -6,7 +6,8 @@ from .models import Scan,Job
 from assessment import assess
 from .audit import record_scan
 from .methodology import record_methods
-from .authorization import LAB_MODES
+from .authorization import LAB_MODES, ReauthorizationRequired
+from netpolicy import check_target, load_policy
 from .targets import target_config
 from sshkeys import canonical_host_key, known_hosts_file
 from contextlib import nullcontext
@@ -17,8 +18,12 @@ def execute_job(job_id):
         return
     job=Job.objects.get(pk=job_id)
     try:
-        if not job.authorization or not job.authorization.permits(job.mode):
-            raise PermissionError("Authorization missing or expired")
+        if not job.authorization:
+            raise PermissionError("Authorization missing")
+        # Yetki, job oluşturulduğundaki snapshot'tan değil güncel politika ve hedeften yeniden değerlendirilir
+        allowed,reason=job.authorization.review(job.mode)
+        if not allowed:
+            raise ReauthorizationRequired(reason)
         snapshot=job.authorization.snapshot()
         snapshot["requested_by_id"]=job.requested_by_id
         base=["docker","run","--rm","--cap-drop","ALL","--security-opt","no-new-privileges","--memory","256m","--cpus","1"]
@@ -30,13 +35,20 @@ def execute_job(job_id):
             # Çalıştırmadan hemen önce asset'in güncel hali yeniden doğrulanır ve onaylı snapshot ile karşılaştırılır
             if target_config(job.authorization.asset)!=target:
                 raise PermissionError('Asset changed after authorization')
+            # Ağ politikası çalıştırma anında yeniden uygulanır; eski job snapshot'ı politikayı atlayamaz
+            private_ok,_=job.authorization.private_approval_status()
+            decision=check_target(target['ip'],target['port'],load_policy(settings.QA_NETWORK_POLICY),allow_private=private_ok)
+            if decision.category!=target['address_class']:
+                raise PermissionError('Address class changed after authorization')
             host_key=None
             if job.mode=='ssh':
                 # Snapshot'taki anahtar yeniden ayrıştırılır; kanonik biçim ve parmak izi birebir eşleşmeli
                 host_key=canonical_host_key(target['ssh_host_key'])
                 if host_key.openssh!=target['ssh_host_key'] or host_key.fingerprint!=target['ssh_host_key_sha256']:
                     raise PermissionError('Host key snapshot is not canonical')
-            args=[sys.executable,str(settings.BASE_DIR/'scanner.py'),job.mode,'--target',target['ip'],'--port',str(target['port'])]
+            args=[sys.executable,str(settings.BASE_DIR/'scanner.py'),job.mode,'--target',target['ip'],'--port',str(target['port']),'--network-policy',settings.QA_NETWORK_POLICY]
+            if decision.category=='private':
+                args.append('--allow-private')
             if job.mode=='tls' and target['server_name']:
                 args+=['--server-name',target['server_name']]
         elif settings.QA_SCANNER_WORKER:
@@ -66,4 +78,6 @@ def execute_job(job_id):
             record_scan(scan,asset=job.authorization.asset,authorization_snapshot=snapshot)
             Job.objects.filter(pk=job_id).update(status="completed",scan=scan)
     except Exception as exc:
-        Job.objects.filter(pk=job_id).update(status="failed",error=type(exc).__name__)
+        # Yetki hatalarında neden de kaydedilir (yalnızca kendi ürettiğimiz mesajlar); diğerlerinde yalnızca tip
+        error=f"{type(exc).__name__}: {exc}" if isinstance(exc,PermissionError) else type(exc).__name__
+        Job.objects.filter(pk=job_id).update(status="failed",error=error[:200])

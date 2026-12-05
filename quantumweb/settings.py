@@ -67,3 +67,5 @@ MIDDLEWARE.insert(MIDDLEWARE.index('django_otp.middleware.OTPMiddleware')+1, 'sc
 
 QA_ACTIVE_SCANNER = os.getenv("QA_ACTIVE_SCANNER") == "1"
 QA_SCANNER_WORKER = os.getenv("QA_SCANNER_WORKER") == "1"
+# Managed active scanner için ağ politikası dosyası (netpolicy.py); boşsa remote tarama fail-closed
+QA_NETWORK_POLICY = os.getenv("QA_NETWORK_POLICY", "").strip()

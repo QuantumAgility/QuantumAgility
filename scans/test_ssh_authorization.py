@@ -11,19 +11,20 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from .models import Asset, Authorization, Job
 from .targets import target_config
+from .testing import TEST_POLICY_PATH
 from .tasks import execute_job
 from sshkeys import canonical_host_key
 
 def new_key():
     return ed25519.Ed25519PrivateKey.generate().public_key().public_bytes(Encoding.OpenSSH,PublicFormat.OpenSSH).decode()
 
-@override_settings(QA_ACTIVE_SCANNER=True, QA_SCANNER_WORKER=True)
+@override_settings(QA_ACTIVE_SCANNER=True, QA_SCANNER_WORKER=True, QA_NETWORK_POLICY=TEST_POLICY_PATH)
 class SSHAuthorizationTests(TestCase):
     def setUp(self):
         self.user=get_user_model().objects.create_user(username='ssh-operator')
         self.key=new_key()
         # Kullanıcı yorumlu ve boşluklu bir satır girer; kanonik biçim saklanmalı
-        self.asset=Asset.objects.create(name='ssh fixture',scope='remote',enabled=True,target_ip='192.0.2.20',protocol='ssh',port=2222,ssh_host_key='  '+self.key+' admin@host ')
+        self.asset=Asset.objects.create(name='ssh fixture',scope='remote',enabled=True,target_ip='9.9.9.10',protocol='ssh',port=2222,ssh_host_key='  '+self.key+' admin@host ')
         self.auth=Authorization.objects.create(asset=self.asset,mode='ssh',approved_by=self.user,reference='fixture only',valid_until=timezone.now()+timedelta(hours=1),target_snapshot=target_config(self.asset))
 
     def job(self):
@@ -46,22 +47,22 @@ class SSHAuthorizationTests(TestCase):
 
     def test_legacy_snapshot_is_not_silently_trusted(self):
         # 0.18.1 öncesi snapshot: ham anahtar, parmak izi yok -> yeniden onay gerekir
-        self.auth.target_snapshot={'ip':'192.0.2.20','port':2222,'protocol':'ssh','server_name':'','ssh_host_key':self.asset.ssh_host_key}
+        self.auth.target_snapshot={'ip':'9.9.9.10','port':2222,'protocol':'ssh','server_name':'','ssh_host_key':self.asset.ssh_host_key}
         self.auth.save()
         self.assertFalse(self.auth.permits('ssh'))
 
     def test_invalid_keys_rejected_by_target_config(self):
         for value in ('', 'ssh-dss AAAA', self.key+'\n@revoked * '+self.key, '@cert-authority * '+self.key, self.key+'\x00'):
             with self.subTest(value=repr(value)[:30]), self.assertRaises(ValidationError):
-                target_config(Asset(target_ip='192.0.2.20',protocol='ssh',port=22,ssh_host_key=value))
+                target_config(Asset(target_ip='9.9.9.10',protocol='ssh',port=22,ssh_host_key=value))
 
     def test_tls_snapshot_ignores_ssh_key_field(self):
-        asset=Asset(target_ip='192.0.2.20',protocol='tls',port=443,ssh_host_key='garbage')
+        asset=Asset(target_ip='9.9.9.10',protocol='tls',port=443,ssh_host_key='garbage')
         self.assertEqual((target_config(asset)['ssh_host_key'],target_config(asset)['ssh_host_key_sha256']),('',''))
 
     def test_form_stores_canonical_key(self):
         from .workspace import AssetForm
-        form=AssetForm(data={'name':'f','scope':'remote','authorization_note':'n','enabled':True,'target_ip':'192.0.2.21','protocol':'ssh','port':22,'server_name':'','ssh_host_key':' '+self.key+' comment '})
+        form=AssetForm(data={'name':'f','scope':'remote','authorization_note':'n','enabled':True,'target_ip':'9.9.9.11','protocol':'ssh','port':22,'server_name':'','ssh_host_key':' '+self.key+' comment '})
         self.assertTrue(form.is_valid(),form.errors)
         self.assertEqual(form.save().ssh_host_key,self.key)
 
@@ -85,11 +86,11 @@ class SSHAuthorizationTests(TestCase):
             execute_job(job.pk)
         job.refresh_from_db()
         self.assertEqual(job.status,'completed',job.error)
-        self.assertEqual(seen['content'],f"[192.0.2.20]:2222 {self.key}\n")
+        self.assertEqual(seen['content'],f"[9.9.9.10]:2222 {self.key}\n")
         self.assertNotIn('admin@host',seen['content'])
         self.assertEqual((seen['file_mode'],seen['dir_mode']),(0o600,0o700))
         self.assertFalse(os.path.exists(os.path.dirname(seen['path'])))
-        self.assertEqual(seen['args'][seen['args'].index('--target')+1],'192.0.2.20')
+        self.assertEqual(seen['args'][seen['args'].index('--target')+1],'9.9.9.10')
 
     def test_worker_cleans_up_on_failure_and_timeout(self):
         for error in (subprocess.CalledProcessError(255,['ssh']),subprocess.TimeoutExpired(['ssh'],150)):
@@ -118,18 +119,19 @@ class SSHAuthorizationTests(TestCase):
         job=self.job()
         Job.objects.filter(pk=job.pk).update(authorization_snapshot={**job.authorization_snapshot,'target':forged})
         Authorization.objects.filter(pk=self.auth.pk).update(target_snapshot=forged)
-        with patch.object(Authorization,'permits',return_value=True), \
+        with patch.object(Authorization,'review',return_value=(True,'')), \
              patch('scans.tasks.target_config',return_value=forged), \
              patch('scans.tasks.subprocess.run') as run:
             execute_job(job.pk)
         job.refresh_from_db()
-        self.assertEqual((job.status,job.error),('failed','PermissionError'))
+        self.assertEqual(job.status,'failed')
+        self.assertTrue(job.error.startswith('PermissionError: Host key snapshot'),job.error)
         run.assert_not_called()
 
     def test_scanner_ssh_options(self):
         from scanner import ssh_args
-        args=ssh_args('192.0.2.20',2222,'/tmp/kh')
+        args=ssh_args('9.9.9.10',2222,'/tmp/kh')
         for option in ('-F','-oStrictHostKeyChecking=yes','-oGlobalKnownHostsFile=/dev/null','-oUpdateHostKeys=no','-oIdentityAgent=none','-oIdentityFile=none','-oPasswordAuthentication=no','-oPubkeyAuthentication=no','-oKbdInteractiveAuthentication=no','-oPreferredAuthentications=none','-oUserKnownHostsFile=/tmp/kh','-oControlPath=none'):
             self.assertIn(option,args)
         self.assertEqual(args[args.index('-F')+1],'/dev/null')
-        self.assertEqual(args[-2:],['--','qa-probe@192.0.2.20'])
+        self.assertEqual(args[-2:],['--','qa-probe@9.9.9.10'])
