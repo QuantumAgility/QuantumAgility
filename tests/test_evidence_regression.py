@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 
 from evidence_bundle import canonical, verify as verify_v013
+from evidence_errors import IntegrityError, PolicyError, SchemaError, SignatureInvalid, SignerError
 from pq_signing import verify as verify_v014
 from key_lifecycle import Registry
 from fixtures.make_evidence_fixtures import FIXTURE_DIR, build, write_keys
@@ -64,7 +65,7 @@ class EvidenceRegressionTests(unittest.TestCase):
 
     def test_v013_rejected_by_v014_verifier(self):
         keys = {"Ed25519": self.public["Ed25519"]}
-        with self.assertRaises((ValueError, KeyError)):
+        with self.assertRaises(SchemaError):
             verify_v014(self.path("v013-classical.bundle.json"), keys, "classical-v1")
 
     def test_v013_report_tamper_rejected(self):
@@ -72,17 +73,17 @@ class EvidenceRegressionTests(unittest.TestCase):
             raw = bytearray(base64.b64decode(b["report"]))
             raw[100] ^= 1
             b["report"] = base64.b64encode(bytes(raw)).decode()
-        with self.assertRaises(Exception):
+        with self.assertRaises(IntegrityError):
             verify_v013(self.tampered("v013-classical.bundle.json", mutate), self.public["Ed25519"])
 
     def test_v013_manifest_tamper_rejected(self):
         def mutate(b):
             b["manifest"]["provenance"] = "live_capture"
-        with self.assertRaises(Exception):
+        with self.assertRaises(SignatureInvalid):
             verify_v013(self.tampered("v013-classical.bundle.json", mutate), self.public["Ed25519"])
 
     def test_v013_wrong_signer_rejected(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaises(SignerError):
             verify_v013(self.path("v013-classical.bundle.json"), self.public["ML-DSA-65"])
 
     # --- v0.14 dual-signature -----------------------------------------------
@@ -91,12 +92,12 @@ class EvidenceRegressionTests(unittest.TestCase):
         self.assertEqual(without_timings(result), self.expected["v014_dual"])
 
     def test_v014_rejected_by_v013_verifier(self):
-        with self.assertRaises((ValueError, KeyError)):
+        with self.assertRaises(SchemaError):
             verify_v013(self.path("v014-dual.bundle.json"), self.public["Ed25519"])
 
     def test_v014_not_accepted_under_other_policies(self):
         for policy in ("classical-v1", "pq-v1"):
-            with self.subTest(policy=policy), self.assertRaises(ValueError):
+            with self.subTest(policy=policy), self.assertRaises(PolicyError):
                 verify_v014(self.path("v014-dual.bundle.json"), self.public, policy)
 
     def test_v014_each_signature_tamper_rejected(self):
@@ -105,19 +106,19 @@ class EvidenceRegressionTests(unittest.TestCase):
                 sig = bytearray(base64.b64decode(b["signatures"][alg]))
                 sig[10] ^= 1
                 b["signatures"][alg] = base64.b64encode(bytes(sig)).decode()
-            with self.subTest(alg=alg), self.assertRaises(Exception):
+            with self.subTest(alg=alg), self.assertRaises(SignatureInvalid):
                 verify_v014(self.tampered("v014-dual.bundle.json", mutate), self.public, "dual-v1")
 
     def test_v014_missing_pq_signature_rejected(self):
         def mutate(b):
             del b["signatures"]["ML-DSA-65"]
-        with self.assertRaises(ValueError):
+        with self.assertRaises(PolicyError):
             verify_v014(self.tampered("v014-dual.bundle.json", mutate), self.public, "dual-v1")
 
     def test_v014_manifest_tamper_rejected(self):
         def mutate(b):
             b["manifest"]["provenance"] = "live_capture"
-        with self.assertRaises(Exception):
+        with self.assertRaises(SignatureInvalid):
             verify_v014(self.tampered("v014-dual.bundle.json", mutate), self.public, "dual-v1")
 
     def test_v014_policy_field_is_signed(self):
@@ -127,7 +128,7 @@ class EvidenceRegressionTests(unittest.TestCase):
             del b["manifest"]["signers"]["Ed25519"]
             del b["signatures"]["Ed25519"]
         keys = {"ML-DSA-65": self.public["ML-DSA-65"]}
-        with self.assertRaises(Exception):
+        with self.assertRaises(SignatureInvalid):
             verify_v014(self.tampered("v014-dual.bundle.json", mutate), keys, "pq-v1")
 
     # --- key lifecycle registry ----------------------------------------------
@@ -139,7 +140,7 @@ class EvidenceRegressionTests(unittest.TestCase):
         result = registry.verify(self.path("v014-dual.bundle.json"), "dual-v1")
         self.assertEqual(without_timings(result), self.expected["v014_dual"])
         registry.revoke(kids["ML-DSA-65"], "regression test")
-        with self.assertRaises(ValueError):
+        with self.assertRaises(SignerError):
             registry.verify(self.path("v014-dual.bundle.json"), "dual-v1")
 
 

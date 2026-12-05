@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from pq_signing import identity, public_der, POLICIES, export, verify
 from evidence_bundle import canonical, read, crypto, sha
 from strict_json import strict_loads
+from evidence_errors import SchemaError, PolicyError, SignerError
 
 def now(): return datetime.now(timezone.utc).isoformat()
 class Registry:
@@ -59,15 +60,18 @@ class Registry:
             if k["status"]!="active" or k["algorithm"]!=a: raise ValueError("not active")
         return export(report,environment,keys,output,policy)
     def verify(self,bundle,required_policy="dual-v1"):
-        s=self.load(); m=strict_loads(read(bundle))["manifest"]
-        if m["policy"]!=required_policy: raise ValueError("policy mismatch")
+        s=self.load(); m=strict_loads(read(bundle)).get("manifest")
+        if not isinstance(m,dict) or not isinstance(m.get("signers"),dict): raise SchemaError("manifest")
+        if m.get("policy")!=required_policy: raise PolicyError("policy mismatch")
         with tempfile.TemporaryDirectory() as tmp:
             keys={}
             for a in POLICIES[required_policy]:
-                kid=m["signers"][a]; k=s["keys"][kid]
-                if k["algorithm"]!=a or k["status"] not in ("active","retired"): raise ValueError("untrusted key status")
+                kid=m["signers"].get(a); k=s["keys"].get(kid) if isinstance(kid,str) else None
+                # Kayıtta olmayan anahtar KeyError değil, güvenilmeyen imzacı olarak raporlanır
+                if k is None: raise SignerError("signer not in registry")
+                if k["algorithm"]!=a or k["status"] not in ("active","retired"): raise SignerError("untrusted key status")
                 der=base64.b64decode(k["public_der"],validate=True)
-                if sha(der)!=kid: raise ValueError("registry key mismatch")
+                if sha(der)!=kid: raise SignerError("registry key mismatch")
                 p=Path(tmp)/a; p.write_bytes(der)
                 pem=crypto(["pkey","-pubin","-inform","DER","-in",str(p),"-pubout"])
                 p.write_bytes(pem); keys[a]=p

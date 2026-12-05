@@ -1,6 +1,7 @@
 """Offline signed wire evidence bundles. Trust the signer out of band."""
-import argparse, base64, hashlib, json, subprocess, tempfile, os
+import argparse, base64, binascii, hashlib, json, subprocess, tempfile, os, time
 from strict_json import strict_loads
+from evidence_errors import SchemaError, SignerError, IntegrityError, SignatureInvalid
 from pathlib import Path
 from datetime import datetime, timezone
 from wire_verify import parse, classify, GROUPS, LIMIT
@@ -48,18 +49,57 @@ def export(report_path,key,out,environment):
         bundle={"manifest":manifest,"report":base64.b64encode(raw).decode(),"signature":base64.b64encode(sig.read_bytes()).decode()}
         fd=os.open(out,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
         with os.fdopen(fd,"wb") as f: f.write(canonical(bundle))
-def verify(path,pubkey):
-    bundle=strict_loads(read(path)); m=bundle["manifest"]
-    if m["schema"]!="qa-wire-bundle-1" or m["signature_algorithm"]!="Ed25519": raise ValueError("schema")
-    pub=crypto(["pkey","-pubin","-in",str(pubkey),"-outform","DER"])
-    if sha(pub)!=m["signer_sha256"]: raise ValueError("signer mismatch")
-    raw=base64.b64decode(bundle["report"],validate=True)
-    if len(raw)!=m["report_bytes"] or sha(raw)!=m["report_sha256"]: raise ValueError("report integrity")
+# SubjectPublicKeyInfo içindeki AlgorithmIdentifier DER önekleri
+ALGORITHMS={"Ed25519":bytes.fromhex("300506032b6570"),"ML-DSA-65":bytes.fromhex("300b0609608648016503040312")}
+TIMING_NOTE="Wall-clock time of an OpenSSL subprocess, including process start-up; not a cryptographic benchmark."
+
+def spki_identity(der,alg):
+    """SPKI DER'in beklenen algoritmaya ait olduğunu doğrular ve SHA-256 kimliğini döndürür."""
+    if alg not in ALGORITHMS: raise SignerError("unsupported key algorithm")
+    # Dış SEQUENCE başlığından hemen sonra birebir AlgorithmIdentifier gelmeli
+    offset=2
+    if len(der)<2 or der[0]!=48: raise SignerError("public key is not SPKI")
+    if der[1]&128: offset+=der[1]&127
+    if not der[offset:].startswith(ALGORITHMS[alg]): raise SignerError("wrong key algorithm")
+    return sha(der)
+def public_der(path,private=False):
+    """Anahtar dosyasından SPKI DER üretir; okunamayan anahtar SignerError olur."""
+    try: return crypto(["pkey",*([] if private else ["-pubin"]),"-in",str(path),"-pubout","-outform","DER"])
+    except (subprocess.CalledProcessError,OSError) as exc: raise SignerError("unreadable public key") from exc
+def require_fields(obj,spec,what,exact=False):
+    """Alanların varlığını ve tiplerini kontrol eder; exact=True ise ek alanları da reddeder."""
+    if not isinstance(obj,dict): raise SchemaError(f"{what} must be an object")
+    if exact and set(obj)!=set(spec): raise SchemaError(f"{what} fields")
+    for name,kind in spec.items():
+        value=obj.get(name)
+        # bool, int'in alt sınıfıdır; sayı alanlarında kabul edilmez
+        if not isinstance(value,kind) or (kind is int and isinstance(value,bool)): raise SchemaError(f"{what}.{name}")
+    return obj
+def b64field(value,what):
+    if not isinstance(value,str): raise SchemaError(f"{what} must be a string")
+    try: return base64.b64decode(value,validate=True)
+    except binascii.Error as exc: raise SchemaError(f"{what} is not base64") from exc
+def check_report(raw,m):
+    if len(raw)!=m["report_bytes"] or sha(raw)!=m["report_sha256"]: raise IntegrityError("report integrity")
+def openssl_verify(pubkey,message,signature):
+    """Ham imzayı OpenSSL ile doğrular; başarısızlık SignatureInvalid olarak raporlanır."""
     with tempfile.TemporaryDirectory() as tmp:
-        msg=Path(tmp)/"manifest"; sig=Path(tmp)/"sig"
-        msg.write_bytes(canonical(m)); sig.write_bytes(base64.b64decode(bundle["signature"],validate=True))
-        crypto(["pkeyutl","-verify","-rawin","-pubin","-inkey",str(pubkey),"-in",str(msg),"-sigfile",str(sig)])
-    return {"signature_verified":True,"report_integrity":True,"wire_replay":replay(strict_loads(raw)),"signer_sha256":sha(pub),"limitations":["Signer trust requires an independently obtained public key.","Signature attests exported bytes, not original capture time or truth.","Replay checks wire classifications only, not encrypted handshake or client logs."]}
+        msg=Path(tmp)/"manifest"; sig=Path(tmp)/"signature"
+        msg.write_bytes(message); sig.write_bytes(signature)
+        start=time.perf_counter()
+        try: crypto(["pkeyutl","-verify","-rawin","-pubin","-inkey",str(pubkey),"-in",str(msg),"-sigfile",str(sig)])
+        except subprocess.CalledProcessError as exc: raise SignatureInvalid("signature verification failed") from exc
+        return round((time.perf_counter()-start)*1000,3)
+MANIFEST_V1={"schema":str,"signature_algorithm":str,"signer_sha256":str,"report_sha256":str,"report_bytes":int}
+def verify(path,pubkey):
+    bundle=require_fields(strict_loads(read(path)),{"manifest":dict,"report":str,"signature":str},"bundle",exact=True)
+    m=require_fields(bundle["manifest"],MANIFEST_V1,"manifest")
+    if m["schema"]!="qa-wire-bundle-1" or m["signature_algorithm"]!="Ed25519": raise SchemaError("schema")
+    signer=spki_identity(public_der(pubkey),"Ed25519")
+    if signer!=m["signer_sha256"]: raise SignerError("signer mismatch")
+    raw=b64field(bundle["report"],"report"); check_report(raw,m)
+    openssl_verify(pubkey,canonical(m),b64field(bundle["signature"],"signature"))
+    return {"signature_verified":True,"report_integrity":True,"wire_replay":replay(strict_loads(raw)),"signer_sha256":signer,"limitations":["Signer trust requires an independently obtained public key.","Signature attests exported bytes, not original capture time or truth.","Replay checks wire classifications only, not encrypted handshake or client logs."]}
 def main():
     p=argparse.ArgumentParser(); sub=p.add_subparsers(dest="mode",required=True)
     e=sub.add_parser("export"); e.add_argument("report"); e.add_argument("key"); e.add_argument("output"); e.add_argument("environment")

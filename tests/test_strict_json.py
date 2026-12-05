@@ -50,6 +50,39 @@ class StrictLoadsTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             strict_loads(None)
 
+    def test_float_overflow_rejected(self):
+        # float("1e400") Python'da sonsuz olur; stdlib bunu sessizce kabul eder
+        self.assertEqual(json.loads("1e400"), float("inf"))
+        for doc in ("1e400", "-1e400", '{"report_bytes":1e400}', '[0,[-1E+999]]'):
+            with self.subTest(doc=doc), self.assertRaises(StrictJSONError):
+                strict_loads(doc)
+
+    def test_finite_floats_and_underflow_accepted(self):
+        self.assertEqual(strict_loads("[1.5,-2e10,1e-400]"), [1.5, -2e10, 0.0])
+
+    def test_oversized_integer_rejected(self):
+        self.assertEqual(strict_loads("9" * 64), int("9" * 64))
+        for doc in ("9" * 65, "-" + "9" * 65, "9" * 5000):
+            with self.subTest(digits=len(doc)), self.assertRaises(StrictJSONError):
+                strict_loads(doc)
+
+    def test_lone_surrogate_rejected(self):
+        for doc in ('"\\ud800"', '{"a":"x\\udfff"}', '{"\\ud834":1}', '[["\\udbff"]]'):
+            with self.subTest(doc=doc), self.assertRaises(StrictJSONError):
+                strict_loads(doc)
+
+    def test_valid_surrogate_pair_accepted(self):
+        self.assertEqual(strict_loads('"\\ud83d\\ude00"'), "\U0001F600")
+
+    def test_nesting_limit(self):
+        from strict_json import MAX_DEPTH
+        ok = "[" * MAX_DEPTH + "]" * MAX_DEPTH
+        self.assertIsInstance(strict_loads(ok), list)
+        for depth in (MAX_DEPTH + 1, 5000, 200000):
+            for doc in ("[" * depth + "]" * depth, '{"a":' * depth + "1" + "}" * depth):
+                with self.subTest(depth=depth, kind=doc[0]), self.assertRaises(StrictJSONError):
+                    strict_loads(doc)
+
     def test_strict_error_is_value_error(self):
         # Mevcut çağıranlar ValueError yakalıyor; geriye uyumluluk için alt sınıf olmalı
         self.assertTrue(issubclass(StrictJSONError, ValueError))
