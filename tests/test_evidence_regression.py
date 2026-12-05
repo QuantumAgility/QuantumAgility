@@ -23,12 +23,32 @@ OPENSSL_AVAILABLE = shutil.which("openssl") is not None
 EXPECTED = FIXTURE_DIR / "expected-results.json"
 
 
-def without_timings(result):
-    # Süre ölçümleri ortama bağlıdır; regresyon karşılaştırmasından çıkarılır
+DUAL = frozenset({"dual-v1"})
+
+# Commit 3'te bilinçli olarak eklenen API alanları; bunların dışındaki her fark regresyondur
+V013_API_ADDITIONS = {"format", "legacy", "assurance_label", "legacy_note"}
+V014_API_ADDITIONS = {"format", "legacy", "accepted_policies", "timing_note"}
+# Süre alanları ortama bağlıdır; eski (verify_ms) ve yeni (subprocess_wall_ms) adlar çıkarılır
+TIMING_FIELDS = {"verify_ms", "subprocess_wall_ms"}
+
+
+def to_baseline(result, additions):
+    """Sonucu hardening öncesi kayıt formatına indirger; kriptografik içerik aynen korunur."""
     result = copy.deepcopy(result)
+    for key in additions:
+        result.pop(key, None)
     for signature in result.get("signatures", {}).values():
-        signature.pop("verify_ms", None)
+        for key in TIMING_FIELDS:
+            signature.pop(key, None)
     return result
+
+
+def verify_legacy(path, key):
+    return verify_v013(path, key, allow_legacy=True, allow_test_keys=True)
+
+
+def verify_dual(path, keys, accepted=DUAL):
+    return verify_v014(path, keys, accepted_policies=accepted, allow_test_keys=True)
 
 
 @unittest.skipUnless(OPENSSL_AVAILABLE, "OpenSSL 3.5+ gerekli")
@@ -60,13 +80,15 @@ class EvidenceRegressionTests(unittest.TestCase):
 
     # --- v0.13 legacy Ed25519 -------------------------------------------------
     def test_v013_legacy_bundle_matches_baseline(self):
-        result = verify_v013(self.path("v013-classical.bundle.json"), self.public["Ed25519"])
-        self.assertEqual(result, self.expected["v013_classical"])
+        result = verify_legacy(self.path("v013-classical.bundle.json"), self.public["Ed25519"])
+        self.assertEqual(to_baseline(result, V013_API_ADDITIONS), self.expected["v013_classical"])
+        # Legacy sonuç açıkça etiketlenir
+        self.assertEqual((result["format"], result["legacy"], result["assurance_label"]), ("qa-wire-bundle-1", True, "legacy-v0.13-ed25519"))
 
     def test_v013_rejected_by_v014_verifier(self):
         keys = {"Ed25519": self.public["Ed25519"]}
         with self.assertRaises(SchemaError):
-            verify_v014(self.path("v013-classical.bundle.json"), keys, "classical-v1")
+            verify_dual(self.path("v013-classical.bundle.json"), keys, frozenset({"classical-v1"}))
 
     def test_v013_report_tamper_rejected(self):
         def mutate(b):
@@ -74,31 +96,34 @@ class EvidenceRegressionTests(unittest.TestCase):
             raw[100] ^= 1
             b["report"] = base64.b64encode(bytes(raw)).decode()
         with self.assertRaises(IntegrityError):
-            verify_v013(self.tampered("v013-classical.bundle.json", mutate), self.public["Ed25519"])
+            verify_legacy(self.tampered("v013-classical.bundle.json", mutate), self.public["Ed25519"])
 
     def test_v013_manifest_tamper_rejected(self):
         def mutate(b):
             b["manifest"]["provenance"] = "live_capture"
         with self.assertRaises(SignatureInvalid):
-            verify_v013(self.tampered("v013-classical.bundle.json", mutate), self.public["Ed25519"])
+            verify_legacy(self.tampered("v013-classical.bundle.json", mutate), self.public["Ed25519"])
 
     def test_v013_wrong_signer_rejected(self):
         with self.assertRaises(SignerError):
-            verify_v013(self.path("v013-classical.bundle.json"), self.public["ML-DSA-65"])
+            verify_legacy(self.path("v013-classical.bundle.json"), self.public["ML-DSA-65"])
 
     # --- v0.14 dual-signature -----------------------------------------------
     def test_v014_dual_bundle_matches_baseline(self):
-        result = verify_v014(self.path("v014-dual.bundle.json"), self.public, "dual-v1")
-        self.assertEqual(without_timings(result), self.expected["v014_dual"])
+        result = verify_dual(self.path("v014-dual.bundle.json"), self.public)
+        self.assertEqual(to_baseline(result, V014_API_ADDITIONS), self.expected["v014_dual"])
+        self.assertEqual((result["format"], result["legacy"], result["accepted_policies"]), ("qa-wire-bundle-2", False, ["dual-v1"]))
+        self.assertIn("not a cryptographic benchmark", result["timing_note"])
+        self.assertTrue(all("verify_ms" not in sig for sig in result["signatures"].values()))
 
     def test_v014_rejected_by_v013_verifier(self):
         with self.assertRaises(SchemaError):
-            verify_v013(self.path("v014-dual.bundle.json"), self.public["Ed25519"])
+            verify_legacy(self.path("v014-dual.bundle.json"), self.public["Ed25519"])
 
     def test_v014_not_accepted_under_other_policies(self):
         for policy in ("classical-v1", "pq-v1"):
             with self.subTest(policy=policy), self.assertRaises(PolicyError):
-                verify_v014(self.path("v014-dual.bundle.json"), self.public, policy)
+                verify_dual(self.path("v014-dual.bundle.json"), self.public, frozenset({policy}))
 
     def test_v014_each_signature_tamper_rejected(self):
         for alg in ("Ed25519", "ML-DSA-65"):
@@ -107,19 +132,19 @@ class EvidenceRegressionTests(unittest.TestCase):
                 sig[10] ^= 1
                 b["signatures"][alg] = base64.b64encode(bytes(sig)).decode()
             with self.subTest(alg=alg), self.assertRaises(SignatureInvalid):
-                verify_v014(self.tampered("v014-dual.bundle.json", mutate), self.public, "dual-v1")
+                verify_dual(self.tampered("v014-dual.bundle.json", mutate), self.public)
 
     def test_v014_missing_pq_signature_rejected(self):
         def mutate(b):
             del b["signatures"]["ML-DSA-65"]
         with self.assertRaises(PolicyError):
-            verify_v014(self.tampered("v014-dual.bundle.json", mutate), self.public, "dual-v1")
+            verify_dual(self.tampered("v014-dual.bundle.json", mutate), self.public)
 
     def test_v014_manifest_tamper_rejected(self):
         def mutate(b):
             b["manifest"]["provenance"] = "live_capture"
         with self.assertRaises(SignatureInvalid):
-            verify_v014(self.tampered("v014-dual.bundle.json", mutate), self.public, "dual-v1")
+            verify_dual(self.tampered("v014-dual.bundle.json", mutate), self.public)
 
     def test_v014_policy_field_is_signed(self):
         # dual bundle pq-v1 gibi gösterilirse kalan ML-DSA imzası değişmiş manifest'i doğrulamamalı
@@ -129,19 +154,19 @@ class EvidenceRegressionTests(unittest.TestCase):
             del b["signatures"]["Ed25519"]
         keys = {"ML-DSA-65": self.public["ML-DSA-65"]}
         with self.assertRaises(SignatureInvalid):
-            verify_v014(self.tampered("v014-dual.bundle.json", mutate), keys, "pq-v1")
+            verify_dual(self.tampered("v014-dual.bundle.json", mutate), keys, frozenset({"pq-v1"}))
 
     # --- key lifecycle registry ----------------------------------------------
     def test_registry_verifies_and_revocation_blocks(self):
         registry = Registry(Path(self.tmp.name) / f"registry-{os.getpid()}.json")
-        kids = {alg: registry.register(alg, self.public[alg]) for alg in ("Ed25519", "ML-DSA-65")}
+        kids = {alg: registry.register(alg, self.public[alg], allow_test_keys=True) for alg in ("Ed25519", "ML-DSA-65")}
         for kid in kids.values():
             registry.activate(kid)
-        result = registry.verify(self.path("v014-dual.bundle.json"), "dual-v1")
-        self.assertEqual(without_timings(result), self.expected["v014_dual"])
+        result = registry.verify(self.path("v014-dual.bundle.json"), accepted_policies=DUAL, allow_test_keys=True)
+        self.assertEqual(to_baseline(result, V014_API_ADDITIONS), self.expected["v014_dual"])
         registry.revoke(kids["ML-DSA-65"], "regression test")
         with self.assertRaises(SignerError):
-            registry.verify(self.path("v014-dual.bundle.json"), "dual-v1")
+            registry.verify(self.path("v014-dual.bundle.json"), accepted_policies=DUAL, allow_test_keys=True)
 
 
 if __name__ == "__main__":

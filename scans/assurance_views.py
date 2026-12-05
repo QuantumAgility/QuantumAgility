@@ -21,7 +21,8 @@ def assurance(request,section):
             elif section=="keys": data={"tests":data["tests"],"passed":data["passed"],"scope":data["scope"]}
             else: data={"counts":data["counts"],"limitations":data.get("limitations",[])}
         elif section=="evidence":
-            data={"classical":verify(root/"wire-v013.bundle.json",root/"evidence-public.pem"),"dual":pq_verify(root/"wire-v014.bundle.json",{"Ed25519":root/"evidence-public.pem","ML-DSA-65":root/"evidence-mldsa65-public.pem"})}
+            # v0.13 legacy format açıkça etiketlenir; v0.14 yalnızca dual-v1 politikasıyla kabul edilir
+            data={"classical":verify(root/"wire-v013.bundle.json",root/"evidence-public.pem",allow_legacy=True),"dual":pq_verify(root/"wire-v014.bundle.json",{"Ed25519":root/"evidence-public.pem","ML-DSA-65":root/"evidence-mldsa65-public.pem"},accepted_policies=frozenset({"dual-v1"}))}
         else: raise Http404()
     except Http404: raise
     except Exception as exc: error=type(exc).__name__

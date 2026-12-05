@@ -111,22 +111,22 @@ class VerifierStrictJSONTests(unittest.TestCase):
         bundle = self.variant("v014-dual.bundle.json", b'"policy":"dual-v1"', b'"policy":"classical-v1","policy":"dual-v1"')
         self.assertEqual(json.loads(bundle.read_bytes())["manifest"]["policy"], "dual-v1")
         with self.assertRaises(StrictJSONError):
-            verify_v014(bundle, self.public, "dual-v1")
+            verify_v014(bundle, self.public, accepted_policies=frozenset({"dual-v1"}), allow_test_keys=True)
 
     def test_duplicate_signature_key_rejected(self):
         bundle = self.variant("v014-dual.bundle.json", b'"signatures":{', b'"signatures":{"Ed25519":"AA==",')
         with self.assertRaises(StrictJSONError):
-            verify_v014(bundle, self.public, "dual-v1")
+            verify_v014(bundle, self.public, accepted_policies=frozenset({"dual-v1"}), allow_test_keys=True)
 
     def test_duplicate_key_rejected_by_legacy_verifier(self):
         bundle = self.variant("v013-classical.bundle.json", b'"signature_algorithm":"Ed25519"', b'"signature_algorithm":"Ed25519","signature_algorithm":"Ed25519"')
         with self.assertRaises(StrictJSONError):
-            verify_v013(bundle, self.public["Ed25519"])
+            verify_v013(bundle, self.public["Ed25519"], allow_legacy=True, allow_test_keys=True)
 
     def test_nan_in_manifest_rejected(self):
         bundle = self.variant("v014-dual.bundle.json", b'"report_bytes":', b'"report_bytes":NaN,"x":')
         with self.assertRaises(StrictJSONError):
-            verify_v014(bundle, self.public, "dual-v1")
+            verify_v014(bundle, self.public, accepted_policies=frozenset({"dual-v1"}), allow_test_keys=True)
 
     def test_registry_with_duplicate_key_rejected(self):
         path = Path(self.tmp.name) / "registry.json"

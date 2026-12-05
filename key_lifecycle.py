@@ -3,8 +3,8 @@ import json, os, tempfile, base64, fcntl
 from pathlib import Path
 from datetime import datetime, timezone
 from contextlib import contextmanager
-from pq_signing import identity, public_der, POLICIES, export, verify
-from evidence_bundle import canonical, read, crypto, sha
+from pq_signing import identity, public_der, POLICIES, export, verify, validate_accepted
+from evidence_bundle import canonical, read, crypto, sha, reject_test_key
 from strict_json import strict_loads
 from evidence_errors import SchemaError, PolicyError, SignerError
 
@@ -27,8 +27,10 @@ class Registry:
                 if os.path.exists(tmp): os.unlink(tmp)
     def load(self):
         return strict_loads(read(self.path)) if self.path.exists() else {"schema":"qa-key-registry-1","policy":"dual-v1","keys":{},"events":[]}
-    def register(self,alg,public):
+    def register(self,alg,public,*,allow_test_keys=False):
         kid=identity(public,alg); der=public_der(public)
+        # Kamuya açık test anahtarları güven kaydına giremez
+        reject_test_key(kid,allow_test_keys)
         with self.edit() as s:
             if kid in s["keys"]: raise ValueError("duplicate key")
             s["keys"][kid]={"algorithm":alg,"public_der":base64.b64encode(der).decode(),"status":"staged","created":now()}
@@ -59,13 +61,17 @@ class Registry:
             kid=identity(keys[a],a,True); k=s["keys"][kid]
             if k["status"]!="active" or k["algorithm"]!=a: raise ValueError("not active")
         return export(report,environment,keys,output,policy)
-    def verify(self,bundle,required_policy="dual-v1"):
+    def verify(self,bundle,*,accepted_policies,allow_test_keys=False):
+        """Kayıttaki active/retired anahtarlarla doğrular; kabul edilen politikalar çağıranın sorumluluğundadır."""
+        validate_accepted(accepted_policies)
         s=self.load(); m=strict_loads(read(bundle)).get("manifest")
         if not isinstance(m,dict) or not isinstance(m.get("signers"),dict): raise SchemaError("manifest")
-        if m.get("policy")!=required_policy: raise PolicyError("policy mismatch")
+        policy=m.get("policy")
+        if policy not in POLICIES: raise PolicyError("unknown bundle policy")
+        if policy not in accepted_policies: raise PolicyError("bundle policy not accepted by verifier")
         with tempfile.TemporaryDirectory() as tmp:
             keys={}
-            for a in POLICIES[required_policy]:
+            for a in POLICIES[policy]:
                 kid=m["signers"].get(a); k=s["keys"].get(kid) if isinstance(kid,str) else None
                 # Kayıtta olmayan anahtar KeyError değil, güvenilmeyen imzacı olarak raporlanır
                 if k is None: raise SignerError("signer not in registry")
@@ -75,4 +81,4 @@ class Registry:
                 p=Path(tmp)/a; p.write_bytes(der)
                 pem=crypto(["pkey","-pubin","-inform","DER","-in",str(p),"-pubout"])
                 p.write_bytes(pem); keys[a]=p
-            return verify(bundle,keys,required_policy)
+            return verify(bundle,keys,accepted_policies=accepted_policies,allow_test_keys=allow_test_keys)

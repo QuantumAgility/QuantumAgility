@@ -1,7 +1,7 @@
 """Offline signed wire evidence bundles. Trust the signer out of band."""
 import argparse, base64, binascii, hashlib, json, subprocess, tempfile, os, time
 from strict_json import strict_loads
-from evidence_errors import SchemaError, SignerError, IntegrityError, SignatureInvalid
+from evidence_errors import SchemaError, PolicyError, SignerError, IntegrityError, SignatureInvalid
 from pathlib import Path
 from datetime import datetime, timezone
 from wire_verify import parse, classify, GROUPS, LIMIT
@@ -52,6 +52,17 @@ def export(report_path,key,out,environment):
 # SubjectPublicKeyInfo içindeki AlgorithmIdentifier DER önekleri
 ALGORITHMS={"Ed25519":bytes.fromhex("300506032b6570"),"ML-DSA-65":bytes.fromhex("300b0609608648016503040312")}
 TIMING_NOTE="Wall-clock time of an OpenSSL subprocess, including process start-up; not a cryptographic benchmark."
+# tests/fixtures/make_evidence_fixtures.py anahtarlarının SPKI SHA-256 kimlikleri.
+# Bu anahtarlar kamuya açık etiketlerden türetilir; hiçbir güven yapılandırmasında kabul edilmemeli.
+# Bu liste ek savunmadır; güvenin asıl kaynağı doğrulayıcıya dışarıdan verilen anahtarlardır.
+KNOWN_TEST_KEY_FINGERPRINTS=frozenset({
+    "3f52865826731163f89db823eebd8e0a71af4355a9dd3599a92bd710134ca654",  # Ed25519 fixture
+    "9294bfa81dfe1bb566636aea45e24d2038c3f8d46bf0672ce70a64b0052e3e5c",  # ML-DSA-65 fixture
+})
+def reject_test_key(fingerprint,allow_test_keys):
+    if not isinstance(allow_test_keys,bool): raise TypeError("allow_test_keys must be bool")
+    if fingerprint in KNOWN_TEST_KEY_FINGERPRINTS and not allow_test_keys: raise SignerError("known public test key is never trusted")
+LEGACY_NOTE="Pre-policy v0.13 bundle (qa-wire-bundle-1): single Ed25519 signature, not quantum-resistant, outside the signature-policy framework."
 
 def spki_identity(der,alg):
     """SPKI DER'in beklenen algoritmaya ait olduğunu doğrular ve SHA-256 kimliğini döndürür."""
@@ -91,20 +102,27 @@ def openssl_verify(pubkey,message,signature):
         except subprocess.CalledProcessError as exc: raise SignatureInvalid("signature verification failed") from exc
         return round((time.perf_counter()-start)*1000,3)
 MANIFEST_V1={"schema":str,"signature_algorithm":str,"signer_sha256":str,"report_sha256":str,"report_bytes":int}
-def verify(path,pubkey):
+def verify(path,pubkey,*,allow_legacy,allow_test_keys=False):
+    """v0.13 legacy bundle doğrulaması. Legacy kabulü allow_legacy=True ile açıkça istenmelidir."""
+    if allow_legacy is not True:
+        if not isinstance(allow_legacy,bool): raise TypeError("allow_legacy must be bool")
+        raise PolicyError("legacy v0.13 bundles require explicit allow_legacy=True")
     bundle=require_fields(strict_loads(read(path)),{"manifest":dict,"report":str,"signature":str},"bundle",exact=True)
     m=require_fields(bundle["manifest"],MANIFEST_V1,"manifest")
     if m["schema"]!="qa-wire-bundle-1" or m["signature_algorithm"]!="Ed25519": raise SchemaError("schema")
     signer=spki_identity(public_der(pubkey),"Ed25519")
     if signer!=m["signer_sha256"]: raise SignerError("signer mismatch")
+    reject_test_key(signer,allow_test_keys)
     raw=b64field(bundle["report"],"report"); check_report(raw,m)
     openssl_verify(pubkey,canonical(m),b64field(bundle["signature"],"signature"))
-    return {"signature_verified":True,"report_integrity":True,"wire_replay":replay(strict_loads(raw)),"signer_sha256":signer,"limitations":["Signer trust requires an independently obtained public key.","Signature attests exported bytes, not original capture time or truth.","Replay checks wire classifications only, not encrypted handshake or client logs."]}
+    return {"format":"qa-wire-bundle-1","legacy":True,"assurance_label":"legacy-v0.13-ed25519","legacy_note":LEGACY_NOTE,"signature_verified":True,"report_integrity":True,"wire_replay":replay(strict_loads(raw)),"signer_sha256":signer,"limitations":["Signer trust requires an independently obtained public key.","Signature attests exported bytes, not original capture time or truth.","Replay checks wire classifications only, not encrypted handshake or client logs."]}
 def main():
     p=argparse.ArgumentParser(); sub=p.add_subparsers(dest="mode",required=True)
     e=sub.add_parser("export"); e.add_argument("report"); e.add_argument("key"); e.add_argument("output"); e.add_argument("environment")
     v=sub.add_parser("verify"); v.add_argument("bundle"); v.add_argument("public_key")
+    # Legacy v0.13 formatı yalnızca açık onayla doğrulanır
+    v.add_argument("--allow-legacy",action="store_true",help="accept the legacy v0.13 Ed25519-only format")
     a=p.parse_args()
     if a.mode=="export": export(a.report,a.key,a.output,a.environment)
-    else: print(json.dumps(verify(a.bundle,a.public_key),indent=2))
+    else: print(json.dumps(verify(a.bundle,a.public_key,allow_legacy=a.allow_legacy),indent=2))
 if __name__=="__main__": main()

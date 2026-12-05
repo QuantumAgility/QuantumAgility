@@ -4,6 +4,8 @@ from pathlib import Path
 from key_lifecycle import Registry
 from evidence_bundle import crypto
 
+DUAL=frozenset({"dual-v1"})
+
 def drill(report,env):
     with tempfile.TemporaryDirectory() as tmp:
         d=Path(tmp); r=Registry(d/"registry.json"); rows=[]
@@ -17,18 +19,19 @@ def drill(report,env):
         def sign(name,keys):
             f=d/name; r.sign(report,env,keys,f); return f
         def check(name,f,policy="dual-v1"):
-            r.verify(f,policy); rows.append({"test":name,"passed":True})
+            r.verify(f,accepted_policies=frozenset({policy})); rows.append({"test":name,"passed":True})
         def reject(name,fn):
             try: fn()
-            except (ValueError,KeyError): rows.append({"test":name,"passed":True})
+            # Yalnızca beklenen doğrulama/durum hataları sayılır; KeyError gibi programlama hataları testi geçirmez
+            except ValueError: rows.append({"test":name,"passed":True})
             else: raise RuntimeError(name)
         old=sign("old",{"Ed25519":ed,"ML-DSA-65":pq}); check("baseline",old)
         r.activate(p2); new=sign("new",{"Ed25519":ed,"ML-DSA-65":pq2}); check("rotation",new); check("historical",old)
         reject("retired signing",lambda:sign("retired",{"Ed25519":ed,"ML-DSA-65":pq}))
         r.set_policy("pq-v1"); only=sign("pqonly",{"ML-DSA-65":pq2}); check("pq migration",only,"pq-v1")
-        reject("policy downgrade",lambda:r.verify(only))
+        reject("policy downgrade",lambda:r.verify(only,accepted_policies=DUAL))
         r.set_policy("dual-v1"); r.activate(p); rollback=sign("rollback",{"Ed25519":ed,"ML-DSA-65":pq}); check("rollback",rollback)
-        r.revoke(p,"simulated compromise"); reject("revoked history",lambda:r.verify(old)); reject("revoked activation",lambda:r.activate(p))
+        r.revoke(p,"simulated compromise"); reject("revoked history",lambda:r.verify(old,accepted_policies=DUAL)); reject("revoked activation",lambda:r.activate(p))
         r.activate(p2); check("unaffected history",new)
         return {"version":"0.15.0","tests":rows,"events":r.load()["events"],"passed":all(x["passed"] for x in rows),"scope":"ephemeral keys only"}
 if __name__=="__main__":
