@@ -1,9 +1,26 @@
+import hashlib, json
 from django.core.exceptions import ValidationError
 from netpolicy import NetworkPolicyError, TargetDenied, classify, load_policy
 from sni import SNIError, normalize_server_name
 from sshkeys import HostKeyError, canonical_host_key
 
 TARGET_SCHEMA = 'qa-target-2'
+# Snapshot alanları ve beklenen tipleri; fazla veya eksik alan, yanlış tip -> bozuk snapshot
+TARGET_FIELDS = {'snapshot_schema':str,'ip':str,'port':int,'protocol':str,'address_class':str,'server_name':str,'ssh_host_key':str,'ssh_host_key_sha256':str}
+
+def snapshot_shape_error(snapshot):
+    """Snapshot yapısı geçerliyse None, değilse kısa bir neden döndürür."""
+    if not isinstance(snapshot, dict): return 'snapshot is not an object'
+    if set(snapshot) != set(TARGET_FIELDS): return 'unexpected snapshot fields'
+    for name, kind in TARGET_FIELDS.items():
+        value = snapshot[name]
+        if not isinstance(value, kind) or (kind is int and isinstance(value, bool)): return f'invalid snapshot field: {name}'
+    if snapshot['address_class'] not in ('global','private'): return 'invalid address class'
+    return None
+
+def snapshot_digest(snapshot):
+    """Kanonik JSON üzerinden SHA-256; private onayı bu özete bağlanır."""
+    return hashlib.sha256(json.dumps(snapshot, sort_keys=True, separators=(',',':'), ensure_ascii=False, allow_nan=False).encode('utf-8')).hexdigest()
 
 def network_policy():
     """Güvenilir deployment yapılandırmasından ağ politikasını yükler; eksikse fail-closed."""
@@ -15,14 +32,14 @@ def network_policy():
     except NetworkPolicyError as exc:
         raise ValidationError(f'Network policy is invalid: {exc}')
 
-def target_config(asset):
+def target_config(asset, policy=None):
     """Remote hedefin doğrulanmış ve normalize edilmiş snapshot'ı.
 
     Snapshot eşitliği yetkinin sürmesi için gereklidir: IP, port, protokol, SNI, SSH anahtarı,
     parmak izi veya adres sınıfı (global/private) değişirse yetki geçersiz olur.
     """
     try:
-        decision = classify(asset.target_ip or '', network_policy())
+        decision = classify(asset.target_ip or '', policy if policy is not None else network_policy())
     except TargetDenied as exc:
         raise ValidationError(f'Unsupported target address: {exc}.')
     if asset.protocol not in ('tls','ssh') or not asset.port or not 1 <= asset.port <= 65535:

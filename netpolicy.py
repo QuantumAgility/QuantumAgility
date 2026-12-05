@@ -17,11 +17,12 @@ Karar sırası (önce yasaklar, en son is_global):
     yapılandırmada izin verilen private ağlardan birindeyse kabul edilir.
  5. Geri kalan adres ip.is_global olmalıdır; değilse reddedilir.
 """
+import hashlib
 import ipaddress
 import os
 from dataclasses import dataclass
 
-__all__ = ["NetworkPolicyError", "TargetDenied", "NetworkPolicy", "Decision", "load_policy", "policy_from_env",
+__all__ = ["policy_record", "NetworkPolicyError", "TargetDenied", "NetworkPolicy", "Decision", "load_policy", "policy_from_env",
            "classify", "check_target", "SPECIAL_PURPOSE", "RFC1918", "BUILTIN_PROTECTED", "ENV_VAR"]
 
 ENV_VAR = "QA_NETWORK_POLICY"
@@ -74,6 +75,8 @@ class NetworkPolicy:
     protected: tuple          # ((IPv4Network, etiket), ...) yapılandırmadan gelen korunan ağlar
     private_allowed: tuple    # (IPv4Network, ...) private onayla taranabilecek RFC 1918 alt ağları
     source: str               # Politikanın okunduğu yer (rapor ve denetim için)
+    sha256: str               # Politika dosyasının ham baytlarının SHA-256 özeti
+    schema: str = SCHEMA
 
 
 @dataclass(frozen=True)
@@ -93,7 +96,7 @@ def _network(value, what):
         raise NetworkPolicyError(f"invalid {what} entry: {value!r}") from exc
 
 
-def parse_policy(document, source="<memory>"):
+def parse_policy(document, source="<memory>", sha256=""):
     """JSON politika belgesini doğrular. Belirsiz veya eksik her durum NetworkPolicyError'dur."""
     if not isinstance(document, dict) or document.get("schema") != SCHEMA:
         raise NetworkPolicyError(f"network policy must be an object with schema {SCHEMA}")
@@ -119,7 +122,7 @@ def parse_policy(document, source="<memory>"):
         if not any(net.subnet_of(block) for block in RFC1918):
             raise NetworkPolicyError(f"private_networks entry {value} is not inside RFC 1918")
         parsed_private.append(net)
-    return NetworkPolicy(protected=tuple(parsed_protected), private_allowed=tuple(parsed_private), source=source)
+    return NetworkPolicy(protected=tuple(parsed_protected), private_allowed=tuple(parsed_private), source=source, sha256=sha256)
 
 
 def load_policy(path):
@@ -136,7 +139,7 @@ def load_policy(path):
         document = strict_loads(data)
     except ValueError as exc:
         raise NetworkPolicyError("network policy is not valid strict JSON") from exc
-    return parse_policy(document, source=str(path))
+    return parse_policy(document, source=str(path), sha256=hashlib.sha256(data).hexdigest())
 
 
 def policy_from_env(environ=None):
@@ -200,3 +203,18 @@ def check_target(value, port, policy, *, allow_private):
         raise TargetDenied("private_requires_approval", "private target requires an explicit private network approval")
     return decision
 
+
+
+def policy_record(policy):
+    """Execution evidence için politika kaydı.
+
+    Yalnızca uygulama seviyesinde uygulanan kontrolü belgeler. Kernel/firewall seviyesinde
+    bir uygulama bu kod tarafından doğrulanmadığı için doğrulanmış güvenlik iddiası yapılmaz.
+    """
+    return {
+        "schema": policy.schema,
+        "sha256": policy.sha256,
+        "source": policy.source,
+        "enforcement": "application",
+        "kernel_enforcement": "not_verified",
+    }

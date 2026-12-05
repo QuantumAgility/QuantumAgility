@@ -7,7 +7,7 @@ from assessment import assess
 from .audit import record_scan
 from .methodology import record_methods
 from .authorization import LAB_MODES, ReauthorizationRequired
-from netpolicy import check_target, load_policy
+from netpolicy import NetworkPolicyError, check_target, load_policy
 from .targets import target_config
 from sshkeys import canonical_host_key, known_hosts_file
 from contextlib import nullcontext
@@ -20,24 +20,36 @@ def execute_job(job_id):
     try:
         if not job.authorization:
             raise PermissionError("Authorization missing")
+        remote=job.authorization.asset.scope=='remote'
+        policy=None
+        if remote:
+            # Politika bu job için bir kez yüklenir; yetki, hedef ve scanner kontrolü aynı politika nesnesini kullanır
+            try:
+                policy=load_policy(settings.QA_NETWORK_POLICY)
+            except NetworkPolicyError as exc:
+                raise ReauthorizationRequired(f"network policy unavailable: {exc}")
         # Yetki, job oluşturulduğundaki snapshot'tan değil güncel politika ve hedeften yeniden değerlendirilir
-        allowed,reason=job.authorization.review(job.mode)
+        allowed,reason=job.authorization.review(job.mode,policy=policy)
         if not allowed:
             raise ReauthorizationRequired(reason)
-        snapshot=job.authorization.snapshot()
+        if remote:
+            # Job kuyruğa alındıktan sonra politika değiştiyse çalıştırılmaz (fail-closed)
+            queued=(job.authorization_snapshot or {}).get('network_policy') or {}
+            if queued.get('sha256')!=policy.sha256:
+                raise ReauthorizationRequired('network policy changed since the job was queued')
+        snapshot=job.authorization.snapshot(policy=policy)
         snapshot["requested_by_id"]=job.requested_by_id
         base=["docker","run","--rm","--cap-drop","ALL","--security-opt","no-new-privileges","--memory","256m","--cpus","1"]
-        remote=job.authorization.asset.scope=='remote'
         if remote:
             if not settings.QA_SCANNER_WORKER or job.authorization_snapshot.get('target')!=snapshot.get('target'):
                 raise PermissionError('Scanner queue or approved target mismatch')
             target=snapshot['target']
             # Çalıştırmadan hemen önce asset'in güncel hali yeniden doğrulanır ve onaylı snapshot ile karşılaştırılır
-            if target_config(job.authorization.asset)!=target:
+            if target_config(job.authorization.asset,policy=policy)!=target:
                 raise PermissionError('Asset changed after authorization')
             # Ağ politikası çalıştırma anında yeniden uygulanır; eski job snapshot'ı politikayı atlayamaz
             private_ok,_=job.authorization.private_approval_status()
-            decision=check_target(target['ip'],target['port'],load_policy(settings.QA_NETWORK_POLICY),allow_private=private_ok)
+            decision=check_target(target['ip'],target['port'],policy,allow_private=private_ok)
             if decision.category!=target['address_class']:
                 raise PermissionError('Address class changed after authorization')
             host_key=None
@@ -46,7 +58,7 @@ def execute_job(job_id):
                 host_key=canonical_host_key(target['ssh_host_key'])
                 if host_key.openssh!=target['ssh_host_key'] or host_key.fingerprint!=target['ssh_host_key_sha256']:
                     raise PermissionError('Host key snapshot is not canonical')
-            args=[sys.executable,str(settings.BASE_DIR/'scanner.py'),job.mode,'--target',target['ip'],'--port',str(target['port']),'--network-policy',settings.QA_NETWORK_POLICY]
+            args=[sys.executable,str(settings.BASE_DIR/'scanner.py'),job.mode,'--target',target['ip'],'--port',str(target['port']),'--network-policy',settings.QA_NETWORK_POLICY,'--network-policy-sha256',policy.sha256]
             if decision.category=='private':
                 args.append('--allow-private')
             if job.mode=='tls' and target['server_name']:

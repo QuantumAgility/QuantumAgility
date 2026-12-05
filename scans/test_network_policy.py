@@ -21,8 +21,8 @@ def policy_file(test, **changes):
     return handle.name
 
 
-@override_settings(QA_ACTIVE_SCANNER=True, QA_SCANNER_WORKER=True, QA_NETWORK_POLICY=TEST_POLICY_PATH)
-class NetworkPolicyIntegrationTests(TestCase):
+class PolicyFixtures(TestCase):
+    """Ortak kurulum ve yardımcılar; test içermez."""
     def setUp(self):
         User=get_user_model()
         self.superuser=User.objects.create_user(username='root-approver',is_staff=True,is_superuser=True)
@@ -47,10 +47,6 @@ class NetworkPolicyIntegrationTests(TestCase):
         self.client.force_login(user)
         session=self.client.session; session[DEVICE_ID_SESSION_KEY]=device.persistent_id; session.save()
 
-    def test_superuser_without_otp_cannot_reach_workspace(self):
-        self.client.force_login(self.superuser)
-        self.assertNotEqual(self.client.get('/workspace/authorizations/').status_code,200)
-
     def run_job(self,auth,result=None):
         job=Job.objects.create(mode=auth.mode,authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
         report=result or subprocess.CompletedProcess([],0,json.dumps({'version':'0.2.0','mode':auth.mode,'result':{}}),'')
@@ -59,6 +55,13 @@ class NetworkPolicyIntegrationTests(TestCase):
             execute_job(job.pk)
         job.refresh_from_db()
         return job,run
+
+
+@override_settings(QA_ACTIVE_SCANNER=True, QA_SCANNER_WORKER=True, QA_NETWORK_POLICY=TEST_POLICY_PATH)
+class NetworkPolicyIntegrationTests(PolicyFixtures):
+    def test_superuser_without_otp_cannot_reach_workspace(self):
+        self.client.force_login(self.superuser)
+        self.assertNotEqual(self.client.get('/workspace/authorizations/').status_code,200)
 
     # --- hedef sınıflandırması ----------------------------------------------------
     def test_snapshot_records_address_class(self):
@@ -96,7 +99,8 @@ class NetworkPolicyIntegrationTests(TestCase):
         self.assertEqual(auth.review(),(True,''))
         snap=auth.snapshot()['private_network']
         self.assertTrue(snap['approved'])
-        self.assertEqual((snap['approved_by_id'],snap['target']),(self.superuser.pk,f'{PRIVATE_IP}:443'))
+        from .targets import snapshot_digest
+        self.assertEqual((snap['approved_by_id'],snap['target_sha256']),(self.superuser.pk,snapshot_digest(auth.target_snapshot)))
 
     def test_private_approval_rules(self):
         auth=self.authorize(self.asset(PRIVATE_IP),hours=2)
@@ -246,3 +250,87 @@ class NetworkPolicyIntegrationTests(TestCase):
         self.assertEqual((private.requires_reauthorization,private.reauthorization_reason),(True,'private network approval missing'))
         self.assertFalse(ok.requires_reauthorization)
         self.assertIsNone(private.private_network_approved_by)
+
+
+@override_settings(QA_ACTIVE_SCANNER=True, QA_SCANNER_WORKER=True, QA_NETWORK_POLICY=TEST_POLICY_PATH)
+class NetworkAuthorizationRefinementTests(PolicyFixtures):
+    """6d: hedef özetine bağlı private onayı, süre sınırı, bozuk snapshot ve politika özeti."""
+
+    def test_private_approval_bound_to_full_target_digest(self):
+        from .targets import snapshot_digest
+        auth=self.authorize(self.asset(PRIVATE_IP)); self.approve(auth)
+        variants={'server_name':'fixture.example','protocol':'ssh','ssh_host_key_sha256':'SHA256:'+'A'*43,'snapshot_schema':'qa-target-3'}
+        for field,value in variants.items():
+            with self.subTest(field=field):
+                changed={**auth.target_snapshot,field:value}
+                probe=Authorization(pk=auth.pk,asset=auth.asset,mode=auth.mode,approved_by=auth.approved_by,reference=auth.reference,valid_until=auth.valid_until,target_snapshot=changed,
+                                    private_network_approved_by=auth.private_network_approved_by,private_network_justification=auth.private_network_justification,
+                                    private_network_approved_at=auth.private_network_approved_at,private_network_valid_until=auth.private_network_valid_until,
+                                    private_network_target_sha256=auth.private_network_target_sha256)
+                self.assertNotEqual(snapshot_digest(changed),auth.private_network_target_sha256)
+                self.assertFalse(probe.private_approval_status()[0])
+        self.assertEqual(auth.private_approval_status(),(True,''))
+
+    def test_new_snapshot_for_same_ip_port_needs_new_approval(self):
+        asset=self.asset(PRIVATE_IP); auth=self.authorize(asset); self.approve(auth)
+        asset.server_name='fixture.example'; asset.save()
+        Authorization.objects.filter(pk=auth.pk).update(target_snapshot=target_config(asset))
+        auth.refresh_from_db()
+        self.assertEqual(auth.review(),(False,'private network approval bound to a different target'))
+
+    def test_approval_cannot_outlive_shortened_authorization(self):
+        auth=self.authorize(self.asset(PRIVATE_IP),hours=3); self.approve(auth,hours=2)
+        Authorization.objects.filter(pk=auth.pk).update(valid_until=timezone.now()+timedelta(hours=1))
+        auth.refresh_from_db()
+        self.assertEqual(auth.review(),(False,'private network approval outlives the authorization'))
+
+    def test_malformed_snapshots_rejected(self):
+        auth=self.authorize(self.asset(GLOBAL_IP))
+        good=dict(auth.target_snapshot)
+        bad=[[],'x',{},{**good,'port':'443'},{**good,'port':True},{**good,'address_class':'internal'},{**good,'extra':1},{k:v for k,v in good.items() if k!='ip'},{**good,'ip':['9.9.9.9']}]
+        for snapshot in bad:
+            Authorization.objects.filter(pk=auth.pk).update(target_snapshot=snapshot)
+            auth.refresh_from_db()
+            with self.subTest(snapshot=str(snapshot)[:50]):
+                allowed,reason=auth.review()
+                self.assertFalse(allowed)
+                self.assertTrue(reason)
+                self.assertFalse(auth.private_approval_status()[0])
+                with self.assertRaises(ValueError):
+                    auth.approve_private(self.superuser,'x',timezone.now()+timedelta(minutes=30))
+
+    def test_policy_digest_recorded_in_job_and_evidence(self):
+        from netpolicy import load_policy
+        expected=load_policy(TEST_POLICY_PATH).sha256
+        auth=self.authorize(self.asset(GLOBAL_IP))
+        job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
+        report=subprocess.CompletedProcess([],0,json.dumps({'version':'0.2.0','mode':'tls','result':{}}),'')
+        with patch('scans.tasks.subprocess.run',return_value=report) as run, patch('scans.tasks.assess',return_value={}), \
+             patch('scans.tasks.record_methods'), patch('scans.tasks.record_scan') as record:
+            execute_job(job.pk)
+        job.refresh_from_db(); self.assertEqual(job.status,'completed',job.error)
+        recorded=record.call_args.kwargs['authorization_snapshot']['network_policy']
+        self.assertEqual((recorded['sha256'],recorded['schema']),(expected,'qa-network-policy-1'))
+        self.assertEqual((recorded['enforcement'],recorded['kernel_enforcement']),('application','not_verified'))
+        args=run.call_args.args[0]
+        self.assertEqual(args[args.index('--network-policy-sha256')+1],expected)
+        self.assertEqual(job.authorization_snapshot['network_policy']['sha256'],expected)
+
+    def test_policy_change_between_queue_and_execution_fails_closed(self):
+        auth=self.authorize(self.asset(GLOBAL_IP))
+        job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
+        # Hedefi etkilemeyen ama dosyayı değiştiren bir politika güncellemesi
+        changed=policy_file(self,comment='edited after job was queued')
+        with override_settings(QA_NETWORK_POLICY=changed), patch('scans.tasks.subprocess.run') as run:
+            execute_job(job.pk)
+        job.refresh_from_db()
+        self.assertEqual(job.error,'ReauthorizationRequired: network policy changed since the job was queued')
+        run.assert_not_called()
+
+    def test_launch_without_policy_is_rejected(self):
+        auth=self.authorize(self.asset(GLOBAL_IP))
+        self.otp_login(self.superuser)
+        with override_settings(QA_NETWORK_POLICY=''):
+            response=self.client.post('/jobs/launch/',{'mode':'tls','authorization':auth.pk})
+        self.assertEqual(response.status_code,400)
+        self.assertFalse(Job.objects.exists())

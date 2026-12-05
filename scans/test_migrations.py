@@ -7,7 +7,7 @@ from django.test import TransactionTestCase
 from django.utils import timezone
 
 BEFORE=[("scans","0008_asset_port_asset_protocol_asset_server_name_and_more")]
-AFTER=[("scans","0010_flag_legacy_target_snapshots")]
+AFTER=[("scans","0011_private_approval_target_digest")]
 
 
 def digest(value):

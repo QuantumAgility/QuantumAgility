@@ -1,7 +1,7 @@
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
-from .targets import TARGET_SCHEMA
+from .targets import TARGET_SCHEMA, snapshot_digest, snapshot_shape_error
 
 LAB_MODES=("drill","validation","cross","wire","signing","keys","full")
 
@@ -26,7 +26,8 @@ class Authorization(models.Model):
     private_network_justification=models.TextField(blank=True)
     private_network_approved_at=models.DateTimeField(null=True,blank=True)
     private_network_valid_until=models.DateTimeField(null=True,blank=True)
-    private_network_target=models.CharField(max_length=32,blank=True)
+    # Onay, kanonik hedef snapshot'ının SHA-256 özetine bağlanır (IP, port, protokol, SNI, SSH parmak izi, şema)
+    private_network_target_sha256=models.CharField(max_length=64,blank=True)
     private_network_revoked=models.BooleanField(default=False)
 
     # Migration veya review_authorizations komutunun kaydettiği bulgu (yalnızca bilgi amaçlı;
@@ -34,24 +35,24 @@ class Authorization(models.Model):
     requires_reauthorization=models.BooleanField(default=False)
     reauthorization_reason=models.CharField(max_length=200,blank=True)
 
-    def private_target(self):
-        t=self.target_snapshot or {}
-        return f"{t.get('ip','')}:{t.get('port','')}"
-
     def private_approval_status(self):
-        """Private onayının geçerliliği: (geçerli mi, neden)."""
+        """Private onayının geçerliliği: (geçerli mi, neden). Her değerlendirmede tamamen yeniden hesaplanır."""
+        if snapshot_shape_error(self.target_snapshot): return False,"malformed target snapshot"
         if not self.private_network_approved_by_id: return False,"private network approval missing"
         if self.private_network_revoked: return False,"private network approval revoked"
         if not self.private_network_approved_by.is_superuser or not self.private_network_approved_by.is_active: return False,"private network approver is not an active superuser"
         if not self.private_network_justification.strip() or not self.private_network_approved_at: return False,"private network approval incomplete"
         if not self.private_network_valid_until or self.private_network_valid_until<=timezone.now(): return False,"private network approval expired"
-        if self.private_network_target!=self.private_target(): return False,"private network approval bound to a different target"
+        # Authorization sonradan kısaltılmışsa onay da en fazla authorization kadar geçerlidir
+        if self.private_network_valid_until>self.valid_until: return False,"private network approval outlives the authorization"
+        if self.private_network_target_sha256!=snapshot_digest(self.target_snapshot): return False,"private network approval bound to a different target"
         return True,""
 
     def approve_private(self,user,justification,valid_until):
         """Superuser'ın bu authorization'ın private hedefine açık izni. Hedef bilgisi onaya bağlanır."""
         if not (user.is_superuser and user.is_active): raise PermissionError("only an active superuser can approve private network access")
-        if self.asset.scope!='remote' or (self.target_snapshot or {}).get('address_class')!='private': raise ValueError("authorization does not target a private network")
+        if snapshot_shape_error(self.target_snapshot): raise ValueError("authorization has a malformed target snapshot")
+        if self.asset.scope!='remote' or self.target_snapshot['address_class']!='private': raise ValueError("authorization does not target a private network")
         if self.revoked or self.valid_until<=timezone.now(): raise ValueError("authorization is revoked or expired")
         if not str(justification or '').strip(): raise ValueError("justification is required")
         if valid_until<=timezone.now() or valid_until>self.valid_until: raise ValueError("private approval must expire in the future and not after the authorization")
@@ -59,11 +60,11 @@ class Authorization(models.Model):
         self.private_network_justification=str(justification).strip()
         self.private_network_approved_at=timezone.now()
         self.private_network_valid_until=valid_until
-        self.private_network_target=self.private_target()
+        self.private_network_target_sha256=snapshot_digest(self.target_snapshot)
         self.private_network_revoked=False
-        self.save(update_fields=["private_network_approved_by","private_network_justification","private_network_approved_at","private_network_valid_until","private_network_target","private_network_revoked"])
+        self.save(update_fields=["private_network_approved_by","private_network_justification","private_network_approved_at","private_network_valid_until","private_network_target_sha256","private_network_revoked"])
 
-    def review(self,mode=None):
+    def review(self,mode=None,policy=None):
         """Yetkinin şu anki politika altındaki durumu: (izin var mı, neden). Her çağrıda yeniden hesaplanır."""
         mode=mode or self.mode
         if not self.asset.enabled: return False,"asset disabled"
@@ -73,12 +74,15 @@ class Authorization(models.Model):
         if self.mode!=mode: return False,"mode mismatch"
         if mode in ('tls','ssh') and self.asset.scope=='remote':
             if not settings.QA_ACTIVE_SCANNER: return False,"active scanner disabled"
-            snap=self.target_snapshot or {}
+            snap=self.target_snapshot
+            if not isinstance(snap,dict) or not snap: return False,"missing or malformed target snapshot"
             if snap.get('snapshot_schema')!=TARGET_SCHEMA: return False,"legacy target snapshot (pre-0.18.1); create a new authorization"
+            shape=snapshot_shape_error(snap)
+            if shape: return False,f"malformed target snapshot: {shape}"
             from .targets import target_config
             from django.core.exceptions import ValidationError
             try:
-                target=target_config(self.asset)
+                target=target_config(self.asset,policy=policy)
             except ValidationError as exc:
                 return False,("target rejected by current policy: "+" ".join(exc.messages))[:200]
             if target['protocol']!=mode: return False,"protocol mismatch"
@@ -92,20 +96,28 @@ class Authorization(models.Model):
                  and mode in ("tls","ssh",*LAB_MODES))
         return (True,"") if allowed else (False,"scope or mode not supported")
 
-    def permits(self,mode):
-        return self.review(mode)[0]
+    def permits(self,mode,policy=None):
+        return self.review(mode,policy=policy)[0]
 
-    def snapshot(self):
-        ok,_=self.private_approval_status()
-        private=None
-        if (self.target_snapshot or {}).get('address_class')=='private':
+    def snapshot(self,policy=None):
+        """Job ve evidence için yetki snapshot'ı. Remote hedefte kullanılan ağ politikasının özeti de eklenir."""
+        private=None; network_policy=None
+        snap=self.target_snapshot if isinstance(self.target_snapshot,dict) else {}
+        if snap.get('address_class')=='private':
+            ok,_=self.private_approval_status()
             private={"approved":ok,"approved_by_id":self.private_network_approved_by_id,"justification":self.private_network_justification,
                      "approved_at":self.private_network_approved_at.isoformat() if self.private_network_approved_at else None,
                      "valid_until":self.private_network_valid_until.isoformat() if self.private_network_valid_until else None,
-                     "target":self.private_network_target}
+                     "target_sha256":self.private_network_target_sha256}
+        if self.asset.scope=='remote':
+            from netpolicy import NetworkPolicyError, load_policy, policy_record
+            try:
+                network_policy=policy_record(policy if policy is not None else load_policy(settings.QA_NETWORK_POLICY))
+            except NetworkPolicyError:
+                network_policy=None
         return {"authorization_id":self.pk,"asset_id":self.asset_id,"scope":self.asset.scope,
                 "mode":self.mode,"target":self.target_snapshot,"approved_by_id":self.approved_by_id,"reference":self.reference,
-                "valid_until":self.valid_until.isoformat(),"private_network":private,"checked_at":timezone.now().isoformat()}
+                "valid_until":self.valid_until.isoformat(),"private_network":private,"network_policy":network_policy,"checked_at":timezone.now().isoformat()}
 
 
 def mismatch_reason(snapshot,current):

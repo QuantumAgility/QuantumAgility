@@ -133,6 +133,11 @@ class PolicyConfigTests(unittest.TestCase):
         self.addCleanup(os.unlink, handle.name)
         return handle.name
 
+    def test_policy_digest_is_file_sha256(self):
+        import hashlib
+        path = self.write({"schema": "qa-network-policy-1", "protected_networks": [{"network": "172.30.10.0/24", "label": "b"}]})
+        self.assertEqual(load_policy(path).sha256, hashlib.sha256(Path(path).read_bytes()).hexdigest())
+
     def test_valid_file(self):
         path = self.write({"schema": "qa-network-policy-1", "protected_networks": [{"network": "172.30.10.0/24", "label": "backend"}]})
         loaded = load_policy(path)
@@ -184,6 +189,7 @@ class ScannerBoundaryTests(unittest.TestCase):
         handle.close()
         self.addCleanup(os.unlink, handle.name)
         self.policy_path = handle.name
+        self.policy_sha = load_policy(handle.name).sha256
 
     def test_worker_environment_requires_policy(self):
         p = self.run_scanner("tls", "--target", GLOBAL_IP, env={"QA_SCANNER_WORKER": "1"})
@@ -194,11 +200,23 @@ class ScannerBoundaryTests(unittest.TestCase):
         for target, extra in (("127.0.0.1", []), ("169.254.169.254", []), ("172.30.10.5", ["--allow-private"]),
                               ("10.20.1.1", []), ("100.64.0.1", ["--allow-private"]), ("localhost", [])):
             with self.subTest(target=target):
-                p = self.run_scanner("ssh", "--target", target, "--port", "22", "--network-policy", self.policy_path, *extra,
-                                     env={"QA_SCANNER_WORKER": "1"})
+                p = self.run_scanner("ssh", "--target", target, "--port", "22", "--network-policy", self.policy_path,
+                                     "--network-policy-sha256", self.policy_sha, *extra, env={"QA_SCANNER_WORKER": "1"})
                 self.assertEqual(p.returncode, 2, p.stdout)
                 self.assertIn("denied by network policy", p.stderr)
                 self.assertEqual(p.stdout, "")
+
+    def test_worker_requires_policy_digest(self):
+        p = self.run_scanner("tls", "--target", GLOBAL_IP, "--network-policy", self.policy_path, env={"QA_SCANNER_WORKER": "1"})
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("--network-policy-sha256", p.stderr)
+
+    def test_policy_changed_after_check_fails_closed(self):
+        p = self.run_scanner("tls", "--target", GLOBAL_IP, "--network-policy", self.policy_path,
+                             "--network-policy-sha256", "0" * 64, env={"QA_SCANNER_WORKER": "1"})
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("policy changed", p.stderr)
+        self.assertEqual(p.stdout, "")
 
     def test_managed_mode_invalid_policy_fails_closed(self):
         p = self.run_scanner("tls", "--target", GLOBAL_IP, "--network-policy", "/nonexistent.json")
@@ -212,7 +230,9 @@ class ScannerBoundaryTests(unittest.TestCase):
     def test_managed_check_reports_context(self):
         from scanner import managed_check
         self.assertEqual(managed_check("10.20.1.1", 22, self.policy_path, True)["address_class"], "private")
-        self.assertEqual(managed_check(GLOBAL_IP, 443, self.policy_path, False)["address_class"], "global")
+        record = managed_check(GLOBAL_IP, 443, self.policy_path, False, self.policy_sha)
+        self.assertEqual((record["address_class"], record["sha256"], record["schema"]), ("global", self.policy_sha, "qa-network-policy-1"))
+        self.assertEqual((record["enforcement"], record["kernel_enforcement"]), ("application", "not_verified"))
 
 
 if __name__ == "__main__":

@@ -6,6 +6,8 @@ from django.db import transaction
 from .models import Job,Authorization
 from .tasks import execute_job
 from .authorization import LAB_MODES
+from django.conf import settings
+from netpolicy import NetworkPolicyError, load_policy
 
 @staff_member_required
 @require_POST
@@ -20,9 +22,16 @@ def launch(request):
         if Job.objects.filter(status__in=["queued","running"]).exists():
             return HttpResponseBadRequest("A job is already active")
         auth=Authorization.objects.select_related("asset").filter(pk=request.POST.get("authorization") if str(request.POST.get("authorization","")).isdigit() else None).first()
-        if not auth or not auth.permits(mode):
+        policy=None
+        if auth and auth.asset.scope=='remote':
+            # Yetki kontrolü ve job snapshot'ı aynı politika nesnesiyle yapılır; özet job'a kaydedilir
+            try:
+                policy=load_policy(settings.QA_NETWORK_POLICY)
+            except NetworkPolicyError:
+                return HttpResponseBadRequest("Network policy unavailable")
+        if not auth or not auth.permits(mode,policy=policy):
             return HttpResponseBadRequest("Valid authorization required")
-        job=Job.objects.create(mode=mode,authorization=auth,requested_by=request.user,authorization_snapshot=auth.snapshot())
+        job=Job.objects.create(mode=mode,authorization=auth,requested_by=request.user,authorization_snapshot=auth.snapshot(policy=policy))
     try:
         if auth.asset.scope=='remote':
             execute_job.apply_async(args=[job.pk],queue='scanner')
