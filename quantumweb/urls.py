@@ -21,3 +21,5 @@ from scans.security_views import security_dashboard
 urlpatterns += [path('security/', security_dashboard, name='security_dashboard')]
 from scans.security_views import active_sessions, terminate_session
 urlpatterns += [path('security/sessions/', active_sessions, name='active_sessions'), path('security/sessions/terminate/', terminate_session, name='terminate_session')]
+from scans.security_views import terminate_other_sessions, export_events
+urlpatterns += [path('security/sessions/terminate-others/', terminate_other_sessions, name='terminate_other_sessions'), path('security/export/<str:format>/', export_events, name='export_events')]

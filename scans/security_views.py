@@ -11,7 +11,7 @@ def security_dashboard(request):
     if not request.user.is_superuser or not request.user.is_verified():
         return HttpResponseForbidden()
     return render(request, 'security_dashboard.html', {
-        'events': SecurityEvent.objects.all()[:100],
+        'events': filtered_events(request)[:100],
         'successes': AccessLog.objects.order_by('-attempt_time')[:100],
         'failures': AccessFailureLog.objects.order_by('-attempt_time')[:100],
     })
@@ -50,7 +50,7 @@ def active_sessions(request):
     if not request.user.is_superuser or not request.user.is_verified():
         return HttpResponseForbidden()
     rows = [{'reference': session_reference(s.session_key), 'username': u.get_username(),
-             'expires': s.expire_date, 'current': s.session_key == request.session.session_key}
+             'metadata': s.get_decoded().get('qa_metadata', {}), 'expires': s.expire_date, 'current': s.session_key == request.session.session_key}
             for s, u in authenticated_sessions()]
     rows.sort(key=lambda r: (not r['current'], r['username'], r['expires']))
     return render(request, 'active_sessions.html', {'sessions': rows})
@@ -78,3 +78,59 @@ def terminate_session(request):
     else:
         messages.info(request, 'Session is no longer active.')
     return redirect('active_sessions')
+
+@login_required
+@require_POST
+def terminate_other_sessions(request):
+    if not request.user.is_superuser or not request.user.is_verified():
+        return HttpResponseForbidden()
+    count = 0
+    for session, user in authenticated_sessions():
+        if user.pk != request.user.pk or session.session_key == request.session.session_key:
+            continue
+        with transaction.atomic():
+            deleted, _ = Session.objects.filter(session_key=session.session_key).delete()
+            if deleted:
+                record_event('session_terminated', request, request.user, target=user.get_username())
+                count += 1
+    messages.success(request, f'{count} other sessions terminated.')
+    return redirect('active_sessions')
+
+def filtered_events(request):
+    from django.utils.dateparse import parse_date
+    qs = SecurityEvent.objects.all()
+    for field in ('actor','event'):
+        value = request.GET.get(field,'')[:150]
+        if value:
+            qs = qs.filter(**{field: value})
+    for param, lookup in [('from','created__date__gte'),('to','created__date__lte')]:
+        try:
+            date = parse_date(request.GET.get(param,''))
+        except ValueError:
+            date = None
+        if date:
+            qs = qs.filter(**{lookup:date})
+    return qs
+
+@login_required
+@require_safe
+def export_events(request, format):
+    from django.http import JsonResponse, HttpResponse
+    import csv
+    if not request.user.is_superuser or not request.user.is_verified():
+        return HttpResponseForbidden()
+    fields = ['created','event','actor','target','ip','browser']
+    rows = list(filtered_events(request).values(*fields)[:10000])
+    if format == 'json':
+        response = JsonResponse({'events':rows,'limit':10000})
+    elif format == 'csv':
+        response = HttpResponse(content_type='text/csv')
+        writer = csv.writer(response)
+        writer.writerow(fields)
+        for row in rows:
+            writer.writerow(["'"+str(row[f]) if str(row[f]).lstrip().startswith(('=','+','-','@')) else row[f] for f in fields])
+    else:
+        return HttpResponseForbidden()
+    response['Content-Disposition'] = f'attachment; filename="security-events.{format}"'
+    response['Cache-Control'] = 'no-store'
+    return response

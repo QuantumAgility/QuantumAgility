@@ -63,3 +63,4 @@ AXES_ENABLE_ACCESS_FAILURE_LOG = True
 AXES_SENSITIVE_PARAMETERS = ['username', 'password', 'token', 'otp_token']
 AXES_LOCKOUT_PARAMETERS = ['username', 'ip_address']
 AXES_CLIENT_IP_CALLABLE = 'quantumweb.security.client_ip'
+MIDDLEWARE.insert(MIDDLEWARE.index('django_otp.middleware.OTPMiddleware')+1, 'scans.session_metadata.SessionMetadata')
