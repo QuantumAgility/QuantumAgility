@@ -1,7 +1,9 @@
 # Yalnızca test amaçlı: izole OpenSSH sunucu fixture'ı içeren image.
 # Production image'a sshd eklenmez; bu image CI ve yerel integration testleri içindir.
 ARG BASE=qa-ci
+# BASE: Dockerfile'ın "test" hedefi (runtime image'a sshd eklenmez)
 FROM ${BASE}
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends openssh-server && rm -rf /var/lib/apt/lists/*
+# openssh-server, image'daki openssh-client ile aynı sürüme sabitlenir
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-server=1:10.0p1-7+deb13u4 && rm -rf /var/lib/apt/lists/*
 USER 65534:65534

@@ -1,22 +1,32 @@
+# Build context'e girmemesi gerekenler. Desenler alt dizinleri de kapsar (**/).
+# Runtime image ayrıca Dockerfile'daki allowlist ile sınırlıdır; bu dosya ilk savunma katmanıdır.
 .git
-.env
-.env.*
-reports
-data
 .venv
 venv
-staticfiles
 **/__pycache__
-*.log
-*.pid
-*.pem
-*.key
-*.crt
-*.db
-*.sqlite3
+**/*.py[cod]
+staticfiles
 
+# Gizli bilgiler ve anahtar materyali
+**/.env
+**/.env.*
+!**/.env.example
+**/*.pem
+**/*.key
+**/*.crt
+**/*.p12
+**/*.pfx
 secrets
-*.p12
-*.pfx
+**/secrets
 
+# Yerel veri, raporlar ve kanıt
+reports
+data
 assurance-local
+**/*.db
+**/*.sqlite3
+**/*.log
+**/*.pid
+
+# Deployment'a özel ağ politikası (gerçek altyapı subnet'leri)
+deploy/network-policy.json

@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:16
+    image: postgres:16@sha256:33f923b05f64ca54ac4401c01126a6b92afe839a0aa0a52bc5aeb5cc958e5f20
     environment:
       POSTGRES_DB: quantumagility
       POSTGRES_USER: quantumagility
@@ -11,7 +11,7 @@ services:
       - ./data/postgres:/var/lib/postgresql/data
     restart: unless-stopped
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:efc27681bf81e6ed55cb581718b7818c6c04c39b1f9aa40854edd3ea2241b6ed
     command: ["redis-server", "--requirepass", "${QA_REDIS_PASSWORD:?required}"]
     ports:
       - "127.0.0.1:16389:6379"
