@@ -103,3 +103,12 @@ Use `openssl genpkey -algorithm ED25519 -out private.pem` in a private directory
 ## Unified assurance dashboard (0.16.0)
 
 The selfhost dashboard links staff-only assurance pages. To populate them, create `assurance-local/` and copy the explicitly named lab reports and public keys listed in `scans/assurance_views.py` and its evidence verification branch. This directory is mounted read-only into web and excluded from Git and Docker build. Never copy private keys. Restrict directory listing and host access. Evidence verification trusts the operator-provisioned public keys. The pages are read-only; validation and key lifecycle experiments still run via CLI. The existing authorized fire drill runs through Celery. Fresh installations without reports show unavailable status. The web port remains loopback-only.
+
+### Private HTTPS deployment
+Use the optional Compose overlay with `QA_TLS_HOST` set to your private IP or DNS name and `QA_TLS_PORT` (default 18443). Keep the same overlay on subsequent deployments:
+
+```sh
+QA_TLS_HOST=192.0.2.10 docker compose --env-file .env.selfhost -f compose.selfhost.yaml -f compose.https.yaml -p quantumagility-selfhost up -d --build
+```
+
+Caddy issues a local CA certificate; export only its public root certificate using `docker compose exec -T proxy cat /data/caddy/pki/authorities/local/root.crt` with the same compose options. Verify its SHA-256 fingerprint through a trusted channel before importing it into client trust stores. Never export the CA private key. Preserve the Caddy data volume. The HTTP port redirects to HTTPS; the web container has no direct published port. HTTPS enables Secure cookies and sessions expire after 30 minutes without session-refreshing requests, or browser close. Background requests can refresh the timeout. Do not enter credentials before trusting the certificate.

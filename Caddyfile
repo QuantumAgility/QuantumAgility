@@ -1,0 +1,13 @@
+{
+    admin off
+    default_sni {$QA_TLS_HOST}
+    skip_install_trust
+    auto_https disable_redirects
+}
+https://{$QA_TLS_HOST}:8443 {
+    tls internal
+    reverse_proxy web:8000
+}
+http://{$QA_TLS_HOST}:8080 {
+    redir https://{$QA_TLS_HOST}:{$QA_TLS_PORT}{uri} 308
+}

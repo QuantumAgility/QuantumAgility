@@ -1,0 +1,25 @@
+services:
+  web:
+    environment:
+      QA_HTTPS: '1'
+    ports: !reset []
+    networks: [backend, frontend]
+  proxy:
+    image: caddy:2-alpine
+    environment:
+      QA_TLS_HOST: ${QA_TLS_HOST:?required}
+      QA_TLS_PORT: ${QA_TLS_PORT:-18443}
+    ports:
+      - '${QA_BIND_IP:-127.0.0.1}:${QA_TLS_PORT:-18443}:8443'
+      - '${QA_BIND_IP:-127.0.0.1}:${QA_WEB_PORT:-18096}:8080'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - qa_caddy_data:/data
+      - qa_caddy_config:/config
+    networks: [frontend]
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    restart: unless-stopped
+volumes:
+  qa_caddy_data: {}
+  qa_caddy_config: {}
