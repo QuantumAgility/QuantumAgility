@@ -17,3 +17,5 @@ from django.contrib.auth.views import LogoutView
 urlpatterns += [path("logout/", LogoutView.as_view(next_page="/admin/login/"), name="logout")]
 from two_factor.urls import urlpatterns as otp_urls
 urlpatterns += [path('', include(otp_urls))]
+from scans.security_views import security_dashboard
+urlpatterns += [path('security/', security_dashboard, name='security_dashboard')]

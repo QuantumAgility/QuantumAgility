@@ -22,3 +22,15 @@ class AdminOTPRequired:
                         return JsonResponse({'detail':'Two-factor authentication required.'}, status=403)
                     return redirect('two_factor:login' if default_device(user) else 'two_factor:setup')
         return self.get_response(request)
+
+def client_ip(request):
+    import ipaddress
+    # HTTPS overlay exposes only Caddy, which overwrites incoming forwarding headers.
+    from django.conf import settings
+    value = request.META.get('REMOTE_ADDR')
+    if settings.QA_HTTPS:
+        value = request.META.get('HTTP_X_FORWARDED_FOR', value)
+    try:
+        return str(ipaddress.ip_address(value))
+    except (ValueError, TypeError):
+        return None

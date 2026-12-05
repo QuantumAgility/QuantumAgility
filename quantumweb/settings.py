@@ -49,3 +49,17 @@ if QA_HTTPS:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SECURE_SSL_REDIRECT = True
     SECURE_REFERRER_POLICY = 'same-origin'
+
+# Database-backed password throttling; OTP devices retain their own throttling.
+from datetime import timedelta
+INSTALLED_APPS += ['axes']
+AUTHENTICATION_BACKENDS = ['axes.backends.AxesStandaloneBackend', 'django.contrib.auth.backends.ModelBackend']
+MIDDLEWARE += ['axes.middleware.AxesMiddleware']
+AXES_FAILURE_LIMIT = 5
+AXES_COOLOFF_TIME = timedelta(minutes=15)
+AXES_LOCKOUT_PARAMETERS = ['username']
+AXES_RESET_ON_SUCCESS = True
+AXES_ENABLE_ACCESS_FAILURE_LOG = True
+AXES_SENSITIVE_PARAMETERS = ['username', 'password', 'token', 'otp_token']
+AXES_LOCKOUT_PARAMETERS = ['username', 'ip_address']
+AXES_CLIENT_IP_CALLABLE = 'quantumweb.security.client_ip'
