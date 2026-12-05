@@ -19,3 +19,5 @@ from two_factor.urls import urlpatterns as otp_urls
 urlpatterns += [path('', include(otp_urls))]
 from scans.security_views import security_dashboard
 urlpatterns += [path('security/', security_dashboard, name='security_dashboard')]
+from scans.security_views import active_sessions, terminate_session
+urlpatterns += [path('security/sessions/', active_sessions, name='active_sessions'), path('security/sessions/terminate/', terminate_session, name='terminate_session')]

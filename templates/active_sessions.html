@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% block title %}Active sessions | QuantumAgility{% endblock %}
+{% block breadcrumb %}Security / Active sessions{% endblock %}
+{% block content %}
+<div class="hero"><h1>Active sessions</h1><p>Unexpired authenticated sessions · administrator access only</p><a href="{% url 'security_dashboard' %}">Security activity</a></div>
+{% for message in messages %}<div class="panel">{{ message }}</div>{% endfor %}
+<div class="grid"><div class="metric"><small>Authenticated sessions</small><strong>{{ sessions|length }}</strong></div><div class="metric"><small>Idle expiry</small><strong>30 min</strong></div></div>
+<div class="panel"><h2>Session management</h2><div class="tablewrap"><table><tr><th>Account</th><th>Expires (UTC)</th><th>Status</th><th>Action</th></tr>{% for s in sessions %}<tr><td>{{ s.username }}</td><td>{{ s.expires|date:'Y-m-d H:i:s' }}</td><td>{% if s.current %}<span class="status completed">Current session</span>{% else %}<span class="status">Unexpired</span>{% endif %}</td><td>{% if s.current %}Use Log out{% else %}<form method="post" action="{% url 'terminate_session' %}" onsubmit="return confirm('Terminate this session?')">{% csrf_token %}<input type="hidden" name="reference" value="{{ s.reference }}"><button class="logout" type="submit">Terminate session</button></form>{% endif %}</td></tr>{% empty %}<tr><td colspan="4">No authenticated sessions</td></tr>{% endfor %}</table></div></div>
+<p class="muted">Unexpired does not mean the browser is currently connected. Termination prevents subsequent authenticated requests; requests already in progress may finish.</p>
+{% endblock %}
