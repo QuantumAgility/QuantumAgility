@@ -203,6 +203,8 @@ def build():
             "wire-report-synthetic.json": raw,
             "v013-classical.bundle.json": canonical(bundle_v013(raw, private, tmp)),
             "v014-dual.bundle.json": canonical(bundle_v014(raw, private, tmp, "dual-v1")),
+            "v014-classical.bundle.json": canonical(bundle_v014(raw, private, tmp, "classical-v1")),
+            "v014-pq.bundle.json": canonical(bundle_v014(raw, private, tmp, "pq-v1")),
         }
 
 

@@ -28,3 +28,12 @@ class IntegrityError(EvidenceError):
 
 class SignatureInvalid(EvidenceError):
     """Kriptografik imza doğrulaması başarısız."""
+
+
+class VerifierFailure(RuntimeError):
+    """Doğrulama işlemi bir karar üretemedi (OpenSSL çalışmadı, zaman aşımı, provider/anahtar yükleme hatası).
+
+    Bu bir "imza geçersiz" iddiası değildir; sonuç belirsizdir ve kanıt reddedilmiş sayılır.
+    ValueError alt sınıfı değildir: ValueError'ı "beklenen ret" olarak yakalayan kod
+    (ör. key lifecycle drill) bu hatayı yanlışlıkla başarılı bir ret testi saymamalıdır.
+    """

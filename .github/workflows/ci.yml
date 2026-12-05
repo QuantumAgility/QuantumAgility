@@ -16,6 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build isolated test image
         run: docker build -t qa-ci:${{ github.run_id }} .
+      - name: Test key usage check
+        run: docker run --rm --network none qa-ci:${{ github.run_id }} python tools/check_test_key_usage.py
       - name: Unit tests
         run: docker run --rm --network none qa-ci:${{ github.run_id }} python -m unittest discover -s tests
       - name: PostgreSQL integration tests

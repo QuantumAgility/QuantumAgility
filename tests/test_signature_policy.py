@@ -16,7 +16,7 @@ from evidence_errors import PolicyError, SchemaError, SignatureInvalid, SignerEr
 from key_lifecycle import Registry
 from pq_signing import POLICIES, identity, verify as verify_v014
 from strict_json import StrictJSONError
-from fixtures.make_evidence_fixtures import FIXTURE_DIR, bundle_v014, write_keys
+from fixtures.make_evidence_fixtures import FIXTURE_DIR, write_keys
 
 DUAL = frozenset({"dual-v1"})
 
@@ -28,11 +28,6 @@ class SignaturePolicyTests(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory(prefix="qa-policy-")
         cls.dir = Path(cls.tmp.name)
         cls.private, cls.public = write_keys(cls.dir)
-        cls.raw_report = base64.b64decode(json.loads((FIXTURE_DIR / "v014-dual.bundle.json").read_bytes())["report"])
-        # Fixture anahtarlarıyla sıfırdan imzalanmış tek politikalı bundle'lar (deterministik)
-        for policy in ("classical-v1", "pq-v1"):
-            bundle = bundle_v014(cls.raw_report, cls.private, cls.dir, policy)
-            (cls.dir / f"{policy}.bundle.json").write_bytes(canonical(bundle))
         # Fixture listesinde olmayan, rastgele üretilmiş ve hiç güvenilmemiş bir Ed25519 anahtarı
         stranger = cls.dir / "stranger.pem"
         crypto(["genpkey", "-algorithm", "Ed25519", "-out", str(stranger)])
@@ -43,8 +38,11 @@ class SignaturePolicyTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
+    # classical-v1 ve pq-v1 bundle'ları 3c'den itibaren regression corpus'unun parçası
+    ALIASES = {"classical-v1.bundle.json": "v014-classical.bundle.json", "pq-v1.bundle.json": "v014-pq.bundle.json"}
+
     def bundle(self, name):
-        return FIXTURE_DIR / name if name.startswith("v01") else self.dir / name
+        return FIXTURE_DIR / self.ALIASES.get(name, name) if name.startswith("v01") or name in self.ALIASES else self.dir / name
 
     def verify(self, name, keys=None, accepted=DUAL):
         return verify_v014(self.bundle(name), self.public if keys is None else keys, accepted_policies=accepted, allow_test_keys=True)

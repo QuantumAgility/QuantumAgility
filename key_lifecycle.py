@@ -3,8 +3,8 @@ import json, os, tempfile, base64, fcntl
 from pathlib import Path
 from datetime import datetime, timezone
 from contextlib import contextmanager
-from pq_signing import identity, public_der, POLICIES, export, verify, validate_accepted
-from evidence_bundle import canonical, read, crypto, sha, reject_test_key
+from pq_signing import identity, public_der, POLICIES, export, verify, validate_accepted, verify_document, bundle_policy
+from evidence_bundle import canonical, read, crypto, sha, reject_test_key, spki_identity
 from strict_json import strict_loads
 from evidence_errors import SchemaError, PolicyError, SignerError
 
@@ -28,7 +28,8 @@ class Registry:
     def load(self):
         return strict_loads(read(self.path)) if self.path.exists() else {"schema":"qa-key-registry-1","policy":"dual-v1","keys":{},"events":[]}
     def register(self,alg,public,*,allow_test_keys=False):
-        kid=identity(public,alg); der=public_der(public)
+        # Dosya bir kez okunur; kimlik ve kayda yazılan DER aynı baytlardır
+        der=public_der(public); kid=spki_identity(der,alg)
         # Kamuya açık test anahtarları güven kaydına giremez
         reject_test_key(kid,allow_test_keys)
         with self.edit() as s:
@@ -64,21 +65,18 @@ class Registry:
     def verify(self,bundle,*,accepted_policies,allow_test_keys=False):
         """Kayıttaki active/retired anahtarlarla doğrular; kabul edilen politikalar çağıranın sorumluluğundadır."""
         validate_accepted(accepted_policies)
-        s=self.load(); m=strict_loads(read(bundle)).get("manifest")
-        if not isinstance(m,dict) or not isinstance(m.get("signers"),dict): raise SchemaError("manifest")
-        policy=m.get("policy")
-        if policy not in POLICIES: raise PolicyError("unknown bundle policy")
+        s=self.load(); data=read(bundle)
+        # Tip kontrolleri: kök, manifest ve policy beklenmeyen tipte ise kontrollü hata üretilir
+        policy=bundle_policy(strict_loads(data))
         if policy not in accepted_policies: raise PolicyError("bundle policy not accepted by verifier")
-        with tempfile.TemporaryDirectory() as tmp:
-            keys={}
-            for a in POLICIES[policy]:
-                kid=m["signers"].get(a); k=s["keys"].get(kid) if isinstance(kid,str) else None
-                # Kayıtta olmayan anahtar KeyError değil, güvenilmeyen imzacı olarak raporlanır
-                if k is None: raise SignerError("signer not in registry")
-                if k["algorithm"]!=a or k["status"] not in ("active","retired"): raise SignerError("untrusted key status")
-                der=base64.b64decode(k["public_der"],validate=True)
-                if sha(der)!=kid: raise SignerError("registry key mismatch")
-                p=Path(tmp)/a; p.write_bytes(der)
-                pem=crypto(["pkey","-pubin","-inform","DER","-in",str(p),"-pubout"])
-                p.write_bytes(pem); keys[a]=p
-            return verify(bundle,keys,accepted_policies=accepted_policies,allow_test_keys=allow_test_keys)
+        def resolve(alg,kid):
+            k=s["keys"].get(kid) if isinstance(kid,str) else None
+            # Kayıtta olmayan anahtar KeyError değil, güvenilmeyen imzacı olarak raporlanır
+            if not isinstance(k,dict): raise SignerError("signer not in registry")
+            if k.get("algorithm")!=alg or k.get("status") not in ("active","retired"): raise SignerError("untrusted key status")
+            try: der=base64.b64decode(k["public_der"],validate=True)
+            except (KeyError,TypeError,ValueError) as exc: raise SignerError("corrupt registry key") from exc
+            if sha(der)!=kid: raise SignerError("registry key mismatch")
+            return der
+        # Bundle baytları bir kez okunur ve hem anahtar seçimi hem doğrulama için kullanılır
+        return verify_document(data,set(POLICIES[policy]),resolve,accepted_policies=accepted_policies,allow_test_keys=allow_test_keys)

@@ -1,7 +1,7 @@
 """Offline signed wire evidence bundles. Trust the signer out of band."""
 import argparse, base64, binascii, hashlib, json, subprocess, tempfile, os, time
 from strict_json import strict_loads
-from evidence_errors import SchemaError, PolicyError, SignerError, IntegrityError, SignatureInvalid
+from evidence_errors import SchemaError, PolicyError, SignerError, IntegrityError, SignatureInvalid, VerifierFailure
 from pathlib import Path
 from datetime import datetime, timezone
 from wire_verify import parse, classify, GROUPS, LIMIT
@@ -64,6 +64,15 @@ def reject_test_key(fingerprint,allow_test_keys):
     if fingerprint in KNOWN_TEST_KEY_FINGERPRINTS and not allow_test_keys: raise SignerError("known public test key is never trusted")
 LEGACY_NOTE="Pre-policy v0.13 bundle (qa-wire-bundle-1): single Ed25519 signature, not quantum-resistant, outside the signature-policy framework."
 
+# Algoritma başına sabit imza uzunlukları (RFC 8032, FIPS 204) ve kuantum dayanıklılık durumu
+SIGNATURE_BYTES={"Ed25519":64,"ML-DSA-65":3309}
+QUANTUM_RESISTANT={"Ed25519":False,"ML-DSA-65":True}
+SIGNATURE_SCOPE_NOTE="Describes only which evidence signatures were verified. It does not mean the evidence content, the assessed system or its key exchange is quantum-safe."
+MAX_KEY_FILE=64*1024
+def signature_security(algs):
+    """Doğrulanan imza algoritmalarını ve PQ imza durumunu açıkça raporlar."""
+    algs=sorted(algs)
+    return {"verified_algorithms":algs,"pq_signature_verified":any(QUANTUM_RESISTANT[a] for a in algs),"classical_signature_verified":any(not QUANTUM_RESISTANT[a] for a in algs),"scope_note":SIGNATURE_SCOPE_NOTE}
 def spki_identity(der,alg):
     """SPKI DER'in beklenen algoritmaya ait olduğunu doğrular ve SHA-256 kimliğini döndürür."""
     if alg not in ALGORITHMS: raise SignerError("unsupported key algorithm")
@@ -73,10 +82,29 @@ def spki_identity(der,alg):
     if der[1]&128: offset+=der[1]&127
     if not der[offset:].startswith(ALGORITHMS[alg]): raise SignerError("wrong key algorithm")
     return sha(der)
+def read_key_file(path):
+    """Anahtar dosyasını tek seferde ve sınırlı boyutta okur."""
+    try:
+        with open(path,"rb") as f: data=f.read(MAX_KEY_FILE+1)
+    except OSError as exc: raise SignerError("unreadable public key") from exc
+    if len(data)>MAX_KEY_FILE: raise SignerError("public key file too large")
+    return data
 def public_der(path,private=False):
-    """Anahtar dosyasından SPKI DER üretir; okunamayan anahtar SignerError olur."""
-    try: return crypto(["pkey",*([] if private else ["-pubin"]),"-in",str(path),"-pubout","-outform","DER"])
-    except (subprocess.CalledProcessError,OSError) as exc: raise SignerError("unreadable public key") from exc
+    """Anahtar dosyasını bir kez okuyup SPKI DER'e çevirir.
+
+    Dosya yalnızca bir kez okunur; sonraki tüm işlemler (parmak izi ve imza doğrulama)
+    dönen DER baytları üzerinden yapılır. Böylece dosyanın doğrulama sırasında
+    değiştirilmesi (TOCTOU) sonucu etkileyemez.
+    """
+    data=read_key_file(path)
+    with tempfile.TemporaryDirectory() as tmp:
+        src=Path(tmp)/"key"; src.write_bytes(data)
+        try: return crypto(["pkey",*([] if private else ["-pubin"]),"-in",str(src),"-pubout","-outform","DER"])
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired,OSError) as exc: raise SignerError("unreadable public key") from exc
+def load_public_key(path,alg):
+    """Değişmez anahtar anlık görüntüsü: (SPKI DER, SHA-256 parmak izi)."""
+    der=public_der(path)
+    return der,spki_identity(der,alg)
 def require_fields(obj,spec,what,exact=False):
     """Alanların varlığını ve tiplerini kontrol eder; exact=True ise ek alanları da reddeder."""
     if not isinstance(obj,dict): raise SchemaError(f"{what} must be an object")
@@ -92,15 +120,31 @@ def b64field(value,what):
     except binascii.Error as exc: raise SchemaError(f"{what} is not base64") from exc
 def check_report(raw,m):
     if len(raw)!=m["report_bytes"] or sha(raw)!=m["report_sha256"]: raise IntegrityError("report integrity")
-def openssl_verify(pubkey,message,signature):
-    """Ham imzayı OpenSSL ile doğrular; başarısızlık SignatureInvalid olarak raporlanır."""
+VERIFIED_OUTPUT="Signature Verified Successfully"
+REJECTED_OUTPUT="Signature Verification Failure"
+def openssl_verify(der,alg,message,signature):
+    """İmzayı, parmak izi alınan aynı SPKI DER baytlarıyla doğrular.
+
+    Sonuçlar: başarı -> süre (ms); kesin ret -> SignatureInvalid;
+    karar üretilemeyen her durum -> VerifierFailure (geçersiz imza iddiası yapılmaz).
+    """
+    # Yapısal olarak hatalı imza OpenSSL'e gönderilmeden kesin olarak reddedilir
+    if len(signature)!=SIGNATURE_BYTES[alg]: raise SignatureInvalid(f"malformed {alg} signature length")
     with tempfile.TemporaryDirectory() as tmp:
-        msg=Path(tmp)/"manifest"; sig=Path(tmp)/"signature"
-        msg.write_bytes(message); sig.write_bytes(signature)
+        key=Path(tmp)/"key.der"; msg=Path(tmp)/"manifest"; sig=Path(tmp)/"signature"
+        key.write_bytes(der); msg.write_bytes(message); sig.write_bytes(signature)
         start=time.perf_counter()
-        try: crypto(["pkeyutl","-verify","-rawin","-pubin","-inkey",str(pubkey),"-in",str(msg),"-sigfile",str(sig)])
-        except subprocess.CalledProcessError as exc: raise SignatureInvalid("signature verification failed") from exc
-        return round((time.perf_counter()-start)*1000,3)
+        try:
+            p=subprocess.run(["openssl","pkeyutl","-verify","-rawin","-pubin","-keyform","DER","-inkey",str(key),"-in",str(msg),"-sigfile",str(sig)],capture_output=True,timeout=15)
+        except (OSError,subprocess.TimeoutExpired) as exc:
+            raise VerifierFailure("OpenSSL verification could not complete") from exc
+        elapsed=round((time.perf_counter()-start)*1000,3)
+    verdict=p.stdout.decode("utf-8","replace").strip()
+    if p.returncode==0 and verdict==VERIFIED_OUTPUT: return elapsed
+    # pkeyutl bu mesajı EVP_DigestVerify 0 (uyuşmazlık) ve <0 (iç hata) için aynı basar;
+    # anahtar ve imza uzunluğu önceden doğrulandığından kalan durum imza reddi kabul edilir
+    if p.returncode==1 and verdict==REJECTED_OUTPUT: raise SignatureInvalid("signature verification failed")
+    raise VerifierFailure(f"OpenSSL returned no verification verdict (exit {p.returncode})")
 MANIFEST_V1={"schema":str,"signature_algorithm":str,"signer_sha256":str,"report_sha256":str,"report_bytes":int}
 def verify(path,pubkey,*,allow_legacy,allow_test_keys=False):
     """v0.13 legacy bundle doğrulaması. Legacy kabulü allow_legacy=True ile açıkça istenmelidir."""
@@ -110,12 +154,13 @@ def verify(path,pubkey,*,allow_legacy,allow_test_keys=False):
     bundle=require_fields(strict_loads(read(path)),{"manifest":dict,"report":str,"signature":str},"bundle",exact=True)
     m=require_fields(bundle["manifest"],MANIFEST_V1,"manifest")
     if m["schema"]!="qa-wire-bundle-1" or m["signature_algorithm"]!="Ed25519": raise SchemaError("schema")
-    signer=spki_identity(public_der(pubkey),"Ed25519")
+    # Anahtar dosyası bir kez okunur; parmak izi ve doğrulama aynı DER üzerinden yapılır
+    der,signer=load_public_key(pubkey,"Ed25519")
     if signer!=m["signer_sha256"]: raise SignerError("signer mismatch")
     reject_test_key(signer,allow_test_keys)
     raw=b64field(bundle["report"],"report"); check_report(raw,m)
-    openssl_verify(pubkey,canonical(m),b64field(bundle["signature"],"signature"))
-    return {"format":"qa-wire-bundle-1","legacy":True,"assurance_label":"legacy-v0.13-ed25519","legacy_note":LEGACY_NOTE,"signature_verified":True,"report_integrity":True,"wire_replay":replay(strict_loads(raw)),"signer_sha256":signer,"limitations":["Signer trust requires an independently obtained public key.","Signature attests exported bytes, not original capture time or truth.","Replay checks wire classifications only, not encrypted handshake or client logs."]}
+    openssl_verify(der,"Ed25519",canonical(m),b64field(bundle["signature"],"signature"))
+    return {"format":"qa-wire-bundle-1","legacy":True,"assurance_label":"legacy-v0.13-ed25519","legacy_note":LEGACY_NOTE,"signature_security":signature_security(["Ed25519"]),"signature_verified":True,"report_integrity":True,"wire_replay":replay(strict_loads(raw)),"signer_sha256":signer,"limitations":["Signer trust requires an independently obtained public key.","Signature attests exported bytes, not original capture time or truth.","Replay checks wire classifications only, not encrypted handshake or client logs."]}
 def main():
     p=argparse.ArgumentParser(); sub=p.add_subparsers(dest="mode",required=True)
     e=sub.add_parser("export"); e.add_argument("report"); e.add_argument("key"); e.add_argument("output"); e.add_argument("environment")

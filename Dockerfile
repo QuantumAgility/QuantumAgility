@@ -8,6 +8,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN python3 -m venv /opt/qa && /opt/qa/bin/pip install --no-cache-dir -r requirements.txt
 ENV PATH="/opt/qa/bin:$PATH" PYTHONUNBUFFERED=1
+# TODO(v0.18.3): CI test image ile runtime image ayrılmalı; tests/ ve tests/fixtures/ (kamuya açık test
+# anahtarlarından üretilmiş bundle'lar) runtime image'a girmemeli. Şimdilik CI aynı image'ı kullanıyor.
 COPY --chown=65534:65534 . /app
 RUN mkdir -p /app/staticfiles && chown -R 65534:65534 /app/staticfiles
 COPY --from=go_build /go-probe /usr/local/bin/go-probe

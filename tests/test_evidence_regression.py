@@ -26,8 +26,8 @@ EXPECTED = FIXTURE_DIR / "expected-results.json"
 DUAL = frozenset({"dual-v1"})
 
 # Commit 3'te bilinçli olarak eklenen API alanları; bunların dışındaki her fark regresyondur
-V013_API_ADDITIONS = {"format", "legacy", "assurance_label", "legacy_note"}
-V014_API_ADDITIONS = {"format", "legacy", "accepted_policies", "timing_note"}
+V013_API_ADDITIONS = {"format", "legacy", "assurance_label", "legacy_note", "signature_security"}
+V014_API_ADDITIONS = {"format", "legacy", "accepted_policies", "timing_note", "signature_security"}
 # Süre alanları ortama bağlıdır; eski (verify_ms) ve yeni (subprocess_wall_ms) adlar çıkarılır
 TIMING_FIELDS = {"verify_ms", "subprocess_wall_ms"}
 
@@ -115,6 +115,33 @@ class EvidenceRegressionTests(unittest.TestCase):
         self.assertEqual((result["format"], result["legacy"], result["accepted_policies"]), ("qa-wire-bundle-2", False, ["dual-v1"]))
         self.assertIn("not a cryptographic benchmark", result["timing_note"])
         self.assertTrue(all("verify_ms" not in sig for sig in result["signatures"].values()))
+
+    def test_v014_single_policy_corpus_matches_baseline(self):
+        cases = (
+            ("v014-classical.bundle.json", "classical-v1", {"Ed25519": self.public["Ed25519"]}, "v014_classical"),
+            ("v014-pq.bundle.json", "pq-v1", {"ML-DSA-65": self.public["ML-DSA-65"]}, "v014_pq"),
+        )
+        for name, policy, keys, expected in cases:
+            with self.subTest(policy=policy):
+                result = verify_dual(self.path(name), keys, frozenset({policy}))
+                self.assertEqual(to_baseline(result, V014_API_ADDITIONS), self.expected[expected])
+
+    def test_signature_security_labels(self):
+        # Format legacy olmayabilir ama PQ imza durumu ayrıca raporlanır
+        cases = (
+            (verify_legacy(self.path("v013-classical.bundle.json"), self.public["Ed25519"]), True, ["Ed25519"], False),
+            (verify_dual(self.path("v014-classical.bundle.json"), self.public, frozenset({"classical-v1"})), False, ["Ed25519"], False),
+            (verify_dual(self.path("v014-pq.bundle.json"), self.public, frozenset({"pq-v1"})), False, ["ML-DSA-65"], True),
+            (verify_dual(self.path("v014-dual.bundle.json"), self.public), False, ["Ed25519", "ML-DSA-65"], True),
+        )
+        for result, legacy, algorithms, pq in cases:
+            with self.subTest(format=result["format"], algorithms=algorithms):
+                security = result["signature_security"]
+                self.assertEqual(result["legacy"], legacy)
+                self.assertEqual(security["verified_algorithms"], algorithms)
+                self.assertIs(security["pq_signature_verified"], pq)
+                self.assertIs(security["classical_signature_verified"], "Ed25519" in algorithms)
+                self.assertIn("does not mean", security["scope_note"])
 
     def test_v014_rejected_by_v013_verifier(self):
         with self.assertRaises(SchemaError):
