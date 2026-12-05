@@ -16,7 +16,8 @@ class AssetForm(forms.ModelForm):
         d=super().clean()
         if d.get("scope")=="remote":
             from .targets import target_config
-            target_config(Asset(**{k:v for k,v in d.items()}))
+            # Doğrulanmış ve küçük harfe normalize edilmiş SNI veritabanına yazılır
+            d["server_name"]=target_config(Asset(**{k:v for k,v in d.items()}))["server_name"]
         return d
 class AuthorizationForm(forms.ModelForm):
     class Meta:
