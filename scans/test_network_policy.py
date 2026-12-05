@@ -49,7 +49,7 @@ class PolicyFixtures(TestCase):
 
     def run_job(self,auth,result=None):
         job=Job.objects.create(mode=auth.mode,authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
-        report=result or subprocess.CompletedProcess([],0,json.dumps({'version':'0.2.0','mode':auth.mode,'result':{}}),'')
+        report=result or subprocess.CompletedProcess([],0,json.dumps({'version':'0.2.0','mode':auth.mode,'result':{}}).encode(),b'')
         with patch('scans.tasks.run_bounded',return_value=report) as run, patch('scans.tasks.assess',return_value={}), \
              patch('scans.tasks.record_methods'), patch('scans.tasks.record_scan'):
             execute_job(job.pk)
@@ -304,7 +304,7 @@ class NetworkAuthorizationRefinementTests(PolicyFixtures):
         expected=load_policy(TEST_POLICY_PATH).sha256
         auth=self.authorize(self.asset(GLOBAL_IP))
         job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
-        report=subprocess.CompletedProcess([],0,json.dumps({'version':'0.2.0','mode':'tls','result':{}}),'')
+        report=subprocess.CompletedProcess([],0,json.dumps({'version':'0.2.0','mode':'tls','result':{}}).encode(),b'')
         with patch('scans.tasks.run_bounded',return_value=report) as run, patch('scans.tasks.assess',return_value={}), \
              patch('scans.tasks.record_methods'), patch('scans.tasks.record_scan') as record:
             execute_job(job.pk)

@@ -79,7 +79,7 @@ class SSHAuthorizationTests(TestCase):
     @patch('scans.tasks.record_methods')
     @patch('scans.tasks.assess',return_value={})
     def test_worker_writes_only_canonical_key(self,*_):
-        report=subprocess.CompletedProcess([],0,json.dumps({'version':'0.2.0','mode':'ssh','result':{}}),'')
+        report=subprocess.CompletedProcess([],0,json.dumps({'version':'0.2.0','mode':'ssh','result':{}}).encode(),b'')
         seen,fake=self.capture_run(result=report)
         job=self.job()
         with patch('scans.tasks.run_bounded',side_effect=fake):

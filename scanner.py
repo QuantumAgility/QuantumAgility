@@ -2,7 +2,7 @@ import argparse, json, os, re, subprocess, time, ipaddress
 from datetime import datetime, timezone
 from scanner_v01 import host, HYBRID_SSH
 from sni import SNIError, normalize_server_name
-from boundedproc import OutputLimitExceeded, run_bounded
+from boundedproc import OutputLimitExceeded, ReaderError, diagnostic_text, run_bounded
 
 VERSION = "0.2.0"
 GROUPS = ("X25519MLKEM768","X448MLKEM1024","SecP256r1MLKEM768","SecP384r1MLKEM1024","X25519","P-256")
@@ -14,9 +14,13 @@ def run(args, timeout=12, env=None):
     start=time.monotonic()
     try:
         p=run_bounded(args,input="",timeout=timeout,max_bytes=MAX_COMMAND_OUTPUT,env=env)
-        result={"exit":p.returncode,"output":p.stdout+p.stderr}
+        # openssl/ssh çıktısı tanılama metnidir; geçersiz UTF-8 değiştirilir ve bu durum ayrıca işaretlenir
+        text,valid=diagnostic_text(p.stdout+p.stderr)
+        result={"exit":p.returncode,"output":text,"output_utf8_valid":valid}
     except OutputLimitExceeded:
         result={"exit":None,"output":f"output limit exceeded ({MAX_COMMAND_OUTPUT} bytes)"}
+    except ReaderError:
+        result={"exit":None,"output":"output could not be read"}
     except (OSError,subprocess.TimeoutExpired) as e:
         result={"exit":None,"output":str(e)}
     result["elapsed_ms"]=round((time.monotonic()-start)*1000,2)

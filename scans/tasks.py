@@ -18,11 +18,13 @@ logger=logging.getLogger(__name__)
 # Scanner ve lab çıktısı JSON'dur; bu sınırın üstü hatalı veya kötü niyetli kabul edilir
 MAX_REPORT_BYTES=8*1024*1024
 SUBPROCESS_TIMEOUT=150
+# Job.id BigAutoField (PostgreSQL bigint) aralığı
+MAX_JOB_ID=2**63-1
 
 @shared_task(ignore_result=True)
 def execute_job(job_id):
     # Task argümanı JSON ile gelir; yalnızca pozitif tamsayı job ID kabul edilir (bool, str, float reddedilir)
-    if type(job_id) is not int or job_id<=0:
+    if type(job_id) is not int or not 1<=job_id<=MAX_JOB_ID:
         logger.warning("execute_job rejected invalid job id type=%s",type(job_id).__name__)
         return
     # Atomik claim: aynı mesaj iki kez teslim edilse bile yalnızca bir worker queued -> running geçişini yapar
@@ -98,6 +100,9 @@ def execute_job(job_id):
             p=run_bounded(args,timeout=SUBPROCESS_TIMEOUT,max_bytes=MAX_REPORT_BYTES,env=env,cwd=settings.BASE_DIR)
             if p.returncode!=0:
                 raise subprocess.CalledProcessError(p.returncode,args[:3])
+        # Evidence JSON bayt olarak katı çözümlenir; geçersiz UTF-8 değiştirilmeden reddedilir
+        if not isinstance(p.stdout,bytes):
+            raise TypeError("subprocess evidence must be bytes")
         report=strict_loads(p.stdout)
         assessment=assess(report) if job.mode in ("tls","ssh") else {}
         with transaction.atomic():

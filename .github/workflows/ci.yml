@@ -25,6 +25,8 @@ jobs:
         run: |
           docker build -t qa-ci-ssh:${{ github.run_id }} --build-arg BASE=qa-ci:${{ github.run_id }} -f Dockerfile.sshtest .
           docker run --rm --network none qa-ci-ssh:${{ github.run_id }} python -m unittest discover -s tests -p "test_ssh_fixture.py" -v
+      - name: Celery and Redis security integration
+        run: tools/ci_celery_e2e.sh qa-ci:${{ github.run_id }} redis:7-alpine
       - name: PostgreSQL integration tests
         run: |
           set -eu

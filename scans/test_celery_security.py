@@ -22,7 +22,9 @@ ACCEPT=prepare_accept_content(app.conf.accept_content)
 
 
 def report(body=None):
-    return subprocess.CompletedProcess([],0,body if body is not None else json.dumps({"version":"0.2.0","result":{}}),"")
+    # run_bounded her zaman bayt döndürür
+    data=body if body is not None else json.dumps({"version":"0.2.0","result":{}}).encode()
+    return subprocess.CompletedProcess([],0,data.encode() if isinstance(data,str) else data,b"")
 
 
 class SerializerTests(TestCase):
@@ -77,7 +79,7 @@ class LabTaskTests(TestCase):
 
     def test_invalid_task_ids_rejected(self):
         job=self.job()
-        for value in (str(job.pk),float(job.pk),True,None,-1,0,[job.pk],{"id":job.pk}):
+        for value in (str(job.pk),float(job.pk),True,None,-1,0,2**63,10**30,[job.pk],{"id":job.pk}):
             with self.subTest(value=value):
                 run=self.run_job(value)
                 run.assert_not_called()
@@ -105,12 +107,17 @@ class LabTaskTests(TestCase):
         self.assertEqual(run.call_args.kwargs["max_bytes"],8*1024*1024)
 
     def test_strict_report_parsing(self):
-        for body in ('{"version":"0.2.0","version":"x"}','{"value":NaN}','{"n":1e400}','not json'):
+        for body in ('{"version":"0.2.0","version":"x"}','{"value":NaN}','{"n":1e400}','not json',b'{"version":"\xff"}',b'\xef\xbb\xbf{"version":"0.2.0"}'):
             job=self.job()
             with self.subTest(body=body):
                 self.run_job(job.pk,result=report(body))
                 job.refresh_from_db()
                 self.assertEqual(job.status,"failed")
+
+    def test_text_stdout_is_not_accepted_as_evidence(self):
+        job=self.job()
+        self.run_job(job.pk,result=subprocess.CompletedProcess([],0,'{"version":"0.2.0"}',b""))
+        job.refresh_from_db(); self.assertEqual((job.status,job.error),("failed","TypeError"))
 
     def test_output_limit_and_nonzero_exit(self):
         for effect,expected in ((OutputLimitExceeded("too big"),"OutputLimitExceeded"),(subprocess.TimeoutExpired(["x"],150),"TimeoutExpired")):
@@ -120,7 +127,7 @@ class LabTaskTests(TestCase):
                 job.refresh_from_db()
                 self.assertEqual((job.status,job.error),("failed",expected))
         job=self.job()
-        self.run_job(job.pk,result=subprocess.CompletedProcess([],3,"",""))
+        self.run_job(job.pk,result=subprocess.CompletedProcess([],3,b"",b""))
         job.refresh_from_db(); self.assertEqual((job.status,job.error),("failed","CalledProcessError"))
 
     @override_settings(QA_SCANNER_WORKER=True)
