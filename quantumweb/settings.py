@@ -3,7 +3,7 @@ from pathlib import Path
 BASE_DIR=Path(__file__).resolve().parent.parent
 SECRET_KEY=os.environ["DJANGO_SECRET_KEY"]
 DEBUG=False
-ALLOWED_HOSTS=["localhost","127.0.0.1"]
+ALLOWED_HOSTS=["localhost","127.0.0.1"] + [h.strip() for h in os.getenv("QA_EXTRA_HOSTS", "").split(",") if h.strip()]
 INSTALLED_APPS=["django.contrib.admin","django.contrib.auth","django.contrib.contenttypes","django.contrib.sessions","django.contrib.messages","django.contrib.staticfiles","rest_framework","scans"]
 MIDDLEWARE=["django.middleware.security.SecurityMiddleware","whitenoise.middleware.WhiteNoiseMiddleware","django.contrib.sessions.middleware.SessionMiddleware","django.middleware.common.CommonMiddleware","django.middleware.csrf.CsrfViewMiddleware","django.contrib.auth.middleware.AuthenticationMiddleware","django.contrib.messages.middleware.MessageMiddleware","django.middleware.clickjacking.XFrameOptionsMiddleware"]
 ROOT_URLCONF="quantumweb.urls"

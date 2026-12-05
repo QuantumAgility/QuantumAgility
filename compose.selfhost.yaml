@@ -8,6 +8,7 @@ x-app: &app
     QA_DB_PORT: "5432"
     QA_BROKER_URL: redis://:${QA_REDIS_PASSWORD:?required}@redis:6379/0
     QA_CONTAINER_MODE: "1"
+    QA_EXTRA_HOSTS: ${QA_EXTRA_HOSTS:-}
   networks: [backend]
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -42,7 +43,7 @@ services:
     <<: *app
     volumes: ["./assurance-local:/app/reports:ro"]
     command: ["sh","-ec","python manage.py collectstatic --noinput && gunicorn quantumweb.wsgi:application --bind 0.0.0.0:8000 --workers 2"]
-    ports: ["127.0.0.1:${QA_WEB_PORT:-18096}:8000"]
+    ports: ["${QA_BIND_IP:-127.0.0.1}:${QA_WEB_PORT:-18096}:8000"]
     networks: [backend,frontend]
     depends_on:
       init:
