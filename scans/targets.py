@@ -1,6 +1,7 @@
-import ipaddress, re, base64
+import ipaddress
 from django.core.exceptions import ValidationError
 from sni import SNIError, normalize_server_name
+from sshkeys import HostKeyError, canonical_host_key
 
 def target_config(asset):
     try:
@@ -16,14 +17,13 @@ def target_config(asset):
         server_name = normalize_server_name(asset.server_name)
     except SNIError as exc:
         raise ValidationError(f'Invalid TLS server name: {exc}.')
+    ssh_key, ssh_fingerprint = '', ''
     if asset.protocol == 'ssh':
-        parts = asset.ssh_host_key.split()
-        if len(parts)!=2 or parts[0] not in ('ssh-ed25519','ssh-rsa','ecdsa-sha2-nistp256','ecdsa-sha2-nistp384','ecdsa-sha2-nistp521'):
-            raise ValidationError('Supply a trusted SSH public host key: algorithm and base64 key.')
+        # Ham metin değil, ayrıştırılıp yeniden serileştirilmiş anahtar snapshot'a girer
         try:
-            raw = base64.b64decode(parts[1], validate=True)
-            n = int.from_bytes(raw[:4], 'big')
-            if raw[4:4+n].decode() != parts[0] or len(raw) <= 4+n: raise ValueError()
-        except (ValueError, UnicodeError):
-            raise ValidationError('Invalid SSH public host key.')
-    return {'ip':str(ip),'port':asset.port,'protocol':asset.protocol,'server_name':server_name or '','ssh_host_key':asset.ssh_host_key}
+            key = canonical_host_key(asset.ssh_host_key)
+        except HostKeyError as exc:
+            raise ValidationError(f'Invalid SSH public host key: {exc}.')
+        ssh_key, ssh_fingerprint = key.openssh, key.fingerprint
+    # Snapshot şeması: anahtar veya parmak izi değişirse eşitlik bozulur ve yetki geçersiz olur
+    return {'ip':str(ip),'port':asset.port,'protocol':asset.protocol,'server_name':server_name or '','ssh_host_key':ssh_key,'ssh_host_key_sha256':ssh_fingerprint}

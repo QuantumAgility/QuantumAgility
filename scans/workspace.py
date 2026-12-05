@@ -17,7 +17,10 @@ class AssetForm(forms.ModelForm):
         if d.get("scope")=="remote":
             from .targets import target_config
             # Doğrulanmış ve küçük harfe normalize edilmiş SNI veritabanına yazılır
-            d["server_name"]=target_config(Asset(**{k:v for k,v in d.items()}))["server_name"]
+            target=target_config(Asset(**{k:v for k,v in d.items()}))
+            d["server_name"]=target["server_name"]
+            # SSH için kullanıcı girdisi yerine kanonik anahtar saklanır; TLS asset'inde anahtar tutulmaz
+            d["ssh_host_key"]=target["ssh_host_key"]
         return d
 class AuthorizationForm(forms.ModelForm):
     class Meta:

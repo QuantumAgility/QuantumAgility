@@ -1,4 +1,4 @@
-import argparse, json, re, subprocess, time, ipaddress
+import argparse, json, os, re, subprocess, time, ipaddress
 from datetime import datetime, timezone
 from scanner_v01 import host, HYBRID_SSH
 from sni import SNIError, normalize_server_name
@@ -6,10 +6,10 @@ from sni import SNIError, normalize_server_name
 VERSION = "0.2.0"
 GROUPS = ("X25519MLKEM768","X448MLKEM1024","SecP256r1MLKEM768","SecP384r1MLKEM1024","X25519","P-256")
 
-def run(args, timeout=12):
+def run(args, timeout=12, env=None):
     start=time.monotonic()
     try:
-        p=subprocess.run(args,input="",capture_output=True,text=True,timeout=timeout)
+        p=subprocess.run(args,input="",capture_output=True,text=True,timeout=timeout,env=env)
         result={"exit":p.returncode,"output":p.stdout+p.stderr}
     except (OSError,subprocess.TimeoutExpired) as e:
         result={"exit":None,"output":str(e)}
@@ -65,14 +65,37 @@ def tls_scan(target,port,openssl="openssl",server_name=None):
     classical=[g["requested_group"] for g in groups[4:] if g["status"]=="verified"]
     return {"sni":{"sent":sni is not None,"server_name":sni},"baseline":baseline,"groups":groups,"verified_hybrid_groups":hybrid,"verified_classical_groups":classical,"certificate":{"trust_verified":trust["exit"]==0 and "CONNECTION ESTABLISHED" in trust["output"],"verification":trust,"details":details},"readiness":{"hybrid_kex":"observed" if hybrid else "not_observed","classical_fallback":"observed" if classical else "unknown","crypto_agility":"not_assessed","numeric_score":None}}
 
+# Kullanıcı yapılandırması, agent, anahtar ve parola kullanılmaz; host key otomatik güncellenmez
+SSH_OPTIONS=["-F","/dev/null","-vv","-oBatchMode=yes","-oConnectTimeout=5",
+    "-oStrictHostKeyChecking=yes","-oGlobalKnownHostsFile=/dev/null","-oUpdateHostKeys=no","-oVerifyHostKeyDNS=no",
+    "-oKnownHostsCommand=none","-oCheckHostIP=no","-oCanonicalizeHostname=no",
+    "-oIdentityFile=none","-oIdentitiesOnly=yes","-oIdentityAgent=none","-oAddKeysToAgent=no","-oForwardAgent=no",
+    "-oPubkeyAuthentication=no","-oPasswordAuthentication=no","-oKbdInteractiveAuthentication=no",
+    "-oGSSAPIAuthentication=no","-oHostbasedAuthentication=no","-oPreferredAuthentications=none",
+    "-oControlMaster=no","-oControlPath=none","-oClearAllForwardings=yes","-oPermitLocalCommand=no"]
+
+def ssh_args(target,port,known_hosts=None):
+    return ["ssh",*SSH_OPTIONS,"-oUserKnownHostsFile="+(known_hosts or "/dev/null"),"-p",str(port),"--","qa-probe@"+target]
+
+def host_key_status(out):
+    """OpenSSH çıktısından host key sonucunu sınıflandırır."""
+    if "is known and matches" in out: return "verified"
+    if "REMOTE HOST IDENTIFICATION HAS CHANGED" in out: return "mismatch"
+    if re.search(r"No \S+ host key is known for",out): return "unknown_host"
+    if "Host key verification failed" in out: return "rejected"
+    return "not_observed"
+
 def ssh_scan(target,port,known_hosts=None):
-    args=["ssh","-F","/dev/null","-vv","-oBatchMode=yes","-oConnectTimeout=5","-oStrictHostKeyChecking=yes","-oUserKnownHostsFile="+(known_hosts or "/dev/null"),"-oGlobalKnownHostsFile=/dev/null","-oIdentityFile=none","-oIdentityAgent=none","-oPubkeyAuthentication=no","-oPasswordAuthentication=no","-oKbdInteractiveAuthentication=no","-oGSSAPIAuthentication=no","-oHostbasedAuthentication=no","-oPreferredAuthentications=none","-p",str(port),"--","qa-probe@"+target]
-    r=run(args); out=r["output"]
+    # SSH_AUTH_SOCK alt süreçten çıkarılır; IdentityAgent=none ile birlikte agent erişimi kapatılır
+    env={k:v for k,v in os.environ.items() if k!="SSH_AUTH_SOCK"}
+    r=run(ssh_args(target,port,known_hosts),env=env); out=r["output"]
     alg=match(r"debug1: kex: algorithm: (\S+)",out)
     peer=out.split("peer server KEXINIT proposal",1)[-1] if "peer server KEXINIT proposal" in out else ""
     offered=match(r"debug2: KEX algorithms: (.+)",peer)
-    complete="SSH2_MSG_NEWKEYS received" in out and "is known and matches" in out
-    return {"negotiated_kex":alg,"host_key_algorithm":match(r"debug1: kex: host key algorithm: (\S+)",out),"server_offered_kex":offered.split(",") if offered else [],"status":("hybrid_verified" if complete else "hybrid_selected") if alg in HYBRID_SSH else "classical_selected" if alg else "unknown","host_key_verified":complete,"user_authenticated":False,"evidence":r}
+    status=host_key_status(out)
+    complete="SSH2_MSG_NEWKEYS received" in out and status=="verified"
+    authenticated="Authenticated to" in out
+    return {"negotiated_kex":alg,"host_key_algorithm":match(r"debug1: kex: host key algorithm: (\S+)",out),"server_offered_kex":offered.split(",") if offered else [],"status":("hybrid_verified" if complete else "hybrid_selected") if alg in HYBRID_SSH else "classical_selected" if alg else "unknown","host_key_status":status,"host_key_verified":complete,"user_authenticated":authenticated,"evidence":r}
 
 def validate_target(value):
     """Hedef bir IP adresi veya SNI kurallarına uyan bir hostname olmalıdır."""
