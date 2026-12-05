@@ -1,3 +1,4 @@
+from scans.security_events import SecurityEvent, record_event
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponseForbidden
 from django.shortcuts import render
@@ -10,6 +11,7 @@ def security_dashboard(request):
     if not request.user.is_superuser or not request.user.is_verified():
         return HttpResponseForbidden()
     return render(request, 'security_dashboard.html', {
+        'events': SecurityEvent.objects.all()[:100],
         'successes': AccessLog.objects.order_by('-attempt_time')[:100],
         'failures': AccessFailureLog.objects.order_by('-attempt_time')[:100],
     })
@@ -67,6 +69,8 @@ def terminate_session(request):
                 return HttpResponseForbidden('Use Log out for your current session.')
             with transaction.atomic():
                 deleted, _ = Session.objects.filter(session_key=session.session_key).delete()
+                if deleted:
+                    record_event('session_terminated', request, request.user, target=user.get_username())
             if deleted:
                 logger.warning('Session terminated by administrator id=%s for account id=%s', request.user.pk, user.pk)
                 messages.success(request, 'Session terminated.')

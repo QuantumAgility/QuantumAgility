@@ -15,3 +15,5 @@ from .audit import Asset,EvidenceRecord
 from .authorization import Authorization
 
 from .methodology import Methodology,MethodResult
+
+from .security_events import SecurityEvent
