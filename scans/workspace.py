@@ -11,7 +11,13 @@ from .models import Asset,Authorization,Methodology,EvidenceRecord,Scan
 class AssetForm(forms.ModelForm):
     class Meta:
         model=Asset
-        fields=("name","scope","authorization_note","enabled")
+        fields=("name","scope","authorization_note","enabled","target_ip","protocol","port","server_name","ssh_host_key")
+    def clean(self):
+        d=super().clean()
+        if d.get("scope")=="remote":
+            from .targets import target_config
+            target_config(Asset(**{k:v for k,v in d.items()}))
+        return d
 class AuthorizationForm(forms.ModelForm):
     class Meta:
         model=Authorization
@@ -20,10 +26,13 @@ class AuthorizationForm(forms.ModelForm):
     def __init__(self,*a,**kw):
         super().__init__(*a,**kw)
         self.fields["asset"].queryset=Asset.objects.filter(enabled=True)
-        if settings.QA_CONTAINER_MODE: self.fields["mode"].choices=[(v,l) for v,l in self.fields["mode"].choices if v in LAB_MODES]
+        if settings.QA_CONTAINER_MODE and not settings.QA_ACTIVE_SCANNER: self.fields["mode"].choices=[(v,l) for v,l in self.fields["mode"].choices if v in LAB_MODES]
     def clean(self):
         d=super().clean(); a=d.get("asset"); m=d.get("mode"); t=d.get("valid_until")
-        if a and m and (a.scope!=("lab" if m in LAB_MODES else "local") or (settings.QA_CONTAINER_MODE and m not in LAB_MODES)): raise forms.ValidationError("Scope or mode not supported")
+        if a and m and a.scope=='remote':
+            from .targets import target_config
+            if not settings.QA_ACTIVE_SCANNER or target_config(a)['protocol']!=m: raise forms.ValidationError('Target protocol mismatch')
+        elif a and m and (a.scope!=("lab" if m in LAB_MODES else "local") or (settings.QA_CONTAINER_MODE and m not in LAB_MODES)): raise forms.ValidationError("Scope or mode not supported")
         if t and t<=timezone.now(): raise forms.ValidationError("Expiry must be in the future")
         return d
 @staff_member_required
@@ -42,7 +51,11 @@ def workspace(request,section):
         if form is None: return HttpResponseForbidden()
         if form.is_valid():
             obj=form.save(commit=False)
-            if section=="authorizations": obj.approved_by=request.user
+            if section=="authorizations":
+                obj.approved_by=request.user
+                if obj.asset.scope=='remote':
+                    from .targets import target_config
+                    obj.target_snapshot=target_config(obj.asset)
             obj.save();return redirect("/workspace/"+section+"/")
     rows=model.objects.order_by("-pk")[:100]
     return render(request,"workspace.html",{"section":section,"rows":rows,"form":form})

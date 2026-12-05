@@ -8,6 +8,7 @@ x-app: &app
     QA_DB_PORT: "5432"
     QA_BROKER_URL: redis://:${QA_REDIS_PASSWORD:?required}@redis:6379/0
     QA_CONTAINER_MODE: "1"
+    QA_ACTIVE_SCANNER: "1"
     QA_EXTRA_HOSTS: ${QA_EXTRA_HOSTS:-}
   networks: [backend]
   cap_drop: [ALL]
@@ -51,7 +52,26 @@ services:
     restart: unless-stopped
   worker:
     <<: *app
-    command: ["celery","-A","quantumweb","worker","--concurrency=1","--loglevel=INFO"]
+    command: ["celery","-A","quantumweb","worker","--concurrency=1","--loglevel=INFO","-Q","celery"]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+    restart: unless-stopped
+  scanner:
+    <<: *app
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+      QA_DB_HOST: db
+      QA_DB_PORT: "5432"
+      QA_BROKER_URL: redis://:${QA_REDIS_PASSWORD:?required}@redis:6379/0
+      QA_CONTAINER_MODE: "1"
+      QA_ACTIVE_SCANNER: "1"
+      QA_SCANNER_WORKER: "1"
+    networks: [backend, scanner_egress]
+    command: ["celery","-A","quantumweb","worker","--concurrency=1","--loglevel=INFO","-Q","scanner"]
     depends_on:
       init:
         condition: service_completed_successfully
@@ -59,6 +79,7 @@ services:
         condition: service_started
     restart: unless-stopped
 networks:
+  scanner_egress: {}
   backend:
     internal: true
   frontend: {}

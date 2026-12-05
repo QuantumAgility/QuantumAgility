@@ -24,7 +24,10 @@ def launch(request):
             return HttpResponseBadRequest("Valid authorization required")
         job=Job.objects.create(mode=mode,authorization=auth,requested_by=request.user,authorization_snapshot=auth.snapshot())
     try:
-        execute_job.delay(job.pk)
+        if auth.asset.scope=='remote':
+            execute_job.apply_async(args=[job.pk],queue='scanner')
+        else:
+            execute_job.delay(job.pk)
     except Exception:
         Job.objects.filter(pk=job.pk,status="queued").update(status="failed",error="Queue unavailable")
     return redirect("/")

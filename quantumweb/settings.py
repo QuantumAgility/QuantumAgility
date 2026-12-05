@@ -64,3 +64,6 @@ AXES_SENSITIVE_PARAMETERS = ['username', 'password', 'token', 'otp_token']
 AXES_LOCKOUT_PARAMETERS = ['username', 'ip_address']
 AXES_CLIENT_IP_CALLABLE = 'quantumweb.security.client_ip'
 MIDDLEWARE.insert(MIDDLEWARE.index('django_otp.middleware.OTPMiddleware')+1, 'scans.session_metadata.SessionMetadata')
+
+QA_ACTIVE_SCANNER = os.getenv("QA_ACTIVE_SCANNER") == "1"
+QA_SCANNER_WORKER = os.getenv("QA_SCANNER_WORKER") == "1"

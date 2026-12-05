@@ -7,7 +7,12 @@ def digest(value):
 
 class Asset(models.Model):
     name=models.CharField(max_length=120,unique=True)
-    scope=models.CharField(max_length=32,choices=[("local","Local host"),("lab","Isolated lab")])
+    scope=models.CharField(max_length=32,choices=[("local","Local host"),("lab","Isolated lab"),("remote","Authorized endpoint")])
+    target_ip=models.GenericIPAddressField(null=True,blank=True)
+    protocol=models.CharField(max_length=3,choices=[('tls','TLS'),('ssh','SSH')],blank=True)
+    port=models.PositiveIntegerField(null=True,blank=True)
+    server_name=models.CharField(max_length=253,blank=True)
+    ssh_host_key=models.TextField(blank=True,max_length=8192)
     authorization_note=models.TextField(blank=True)
     enabled=models.BooleanField(default=False)
     created=models.DateTimeField(auto_now_add=True)
