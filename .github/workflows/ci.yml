@@ -27,7 +27,7 @@ jobs:
           pw=$(openssl rand -hex 24)
           docker run -d --name "$n-db" --network "$n" -e POSTGRES_USER=quantumagility -e POSTGRES_DB=quantumagility -e POSTGRES_PASSWORD="$pw" postgres:16 >/dev/null
           for i in $(seq 1 30); do docker exec "$n-db" pg_isready -U quantumagility && break; sleep 2; done
-          docker run --rm --network "$n" -e QA_DB_HOST="$n-db" -e QA_DB_PORT=5432 -e POSTGRES_PASSWORD="$pw" -e DJANGO_SECRET_KEY="$(openssl rand -hex 32)" qa-ci:${{ github.run_id }} python manage.py test scans
+          docker run --rm --network "$n" -e QA_DB_HOST="$n-db" -e QA_DB_PORT=5432 -e POSTGRES_PASSWORD="$pw" -e QA_BROKER_URL=memory:// -e DJANGO_SECRET_KEY="$(openssl rand -hex 32)" qa-ci:${{ github.run_id }} python manage.py test scans
       - name: Full laboratory validation
         run: docker run --rm --network none qa-ci:${{ github.run_id }} python lab_pipeline.py full > lab-result.json
       - name: Check laboratory outcomes

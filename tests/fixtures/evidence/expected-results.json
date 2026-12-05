@@ -1,0 +1,126 @@
+{
+  "_note": "Recorded from pre-hardening verifier (commit 8afa74f). Timings excluded.",
+  "v013_classical": {
+    "limitations": [
+      "Signer trust requires an independently obtained public key.",
+      "Signature attests exported bytes, not original capture time or truth.",
+      "Replay checks wire classifications only, not encrypted handshake or client logs."
+    ],
+    "report_integrity": true,
+    "signature_verified": true,
+    "signer_sha256": "3f52865826731163f89db823eebd8e0a71af4355a9dd3599a92bd710134ca654",
+    "wire_replay": [
+      {
+        "fixture": "classical-only",
+        "group": "X25519",
+        "wire_status": [
+          "PASS",
+          "PASS"
+        ]
+      },
+      {
+        "fixture": "classical-only",
+        "group": "X25519MLKEM768",
+        "wire_status": [
+          "PASS",
+          "PASS"
+        ]
+      },
+      {
+        "fixture": "hybrid-only",
+        "group": "X25519",
+        "wire_status": [
+          "PASS",
+          "PASS"
+        ]
+      },
+      {
+        "fixture": "hybrid-only",
+        "group": "X25519MLKEM768",
+        "wire_status": [
+          "PASS",
+          "PASS"
+        ]
+      },
+      {
+        "fixture": "mixed",
+        "group": "X25519",
+        "wire_status": [
+          "PASS",
+          "PASS"
+        ]
+      },
+      {
+        "fixture": "mixed",
+        "group": "X25519MLKEM768",
+        "wire_status": [
+          "PASS",
+          "PASS"
+        ]
+      }
+    ]
+  },
+  "v014_dual": {
+    "policy": "dual-v1",
+    "signatures": {
+      "Ed25519": {
+        "signature_bytes": 64,
+        "verified": true
+      },
+      "ML-DSA-65": {
+        "signature_bytes": 3309,
+        "verified": true
+      }
+    },
+    "wire_replay": [
+      {
+        "fixture": "classical-only",
+        "group": "X25519",
+        "wire_status": [
+          "PASS",
+          "PASS"
+        ]
+      },
+      {
+        "fixture": "classical-only",
+        "group": "X25519MLKEM768",
+        "wire_status": [
+          "PASS",
+          "PASS"
+        ]
+      },
+      {
+        "fixture": "hybrid-only",
+        "group": "X25519",
+        "wire_status": [
+          "PASS",
+          "PASS"
+        ]
+      },
+      {
+        "fixture": "hybrid-only",
+        "group": "X25519MLKEM768",
+        "wire_status": [
+          "PASS",
+          "PASS"
+        ]
+      },
+      {
+        "fixture": "mixed",
+        "group": "X25519",
+        "wire_status": [
+          "PASS",
+          "PASS"
+        ]
+      },
+      {
+        "fixture": "mixed",
+        "group": "X25519MLKEM768",
+        "wire_status": [
+          "PASS",
+          "PASS"
+        ]
+      }
+    ]
+  }
+}
