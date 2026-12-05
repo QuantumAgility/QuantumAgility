@@ -79,3 +79,7 @@ Open http://localhost:18096/admin/ on the Docker host. Create an enabled lab Ass
 ## Validation & Assurance Lab (0.10.0)
 
 Run `python validation_lab.py` with OpenSSL 3.5+ or use the self-hosted image with `docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges quantumagility:selfhost python validation_lab.py`. The lab creates three loopback-only TLS configurations and repeats each three times. JSON includes expected and observed classifications and raw scanner evidence. Store output locally with restricted permissions. PASS means agreement with the fixture, not independent certification. The client and fixture share OpenSSL; independent implementation checks remain planned.
+
+## Cross-implementation validation (0.11.0)
+
+Build the selfhost image first, then `docker build -f Dockerfile.cross -t quantumagility:cross-0.11 .` and run `docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges quantumagility:cross-0.11`. The Go standard-library TLS client and OpenSSL client each attempt a single allowed group against three loopback OpenSSL fixtures. Explicit handshake rejection is distinguished from inconclusive errors. The Go client intentionally skips certificate trust for these ephemeral fixtures only. This is interoperability evidence, not independent certification or wire-level verification.

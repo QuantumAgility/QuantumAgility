@@ -1,0 +1,8 @@
+FROM golang:1.25-bookworm AS build
+WORKDIR /src
+COPY cross_validate.go .
+RUN CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -o /go-probe cross_validate.go
+FROM quantumagility:selfhost
+COPY --from=build /go-probe /usr/local/bin/go-probe
+COPY cross_validation.py /app/
+ENTRYPOINT ["python","/app/cross_validation.py"]
