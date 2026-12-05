@@ -25,3 +25,6 @@ staticfiles/
 *.pid
 
 assurance-local/
+
+# Deployment ağ politikası: gerçek altyapı subnet bilgisi içerir
+deploy/network-policy.json

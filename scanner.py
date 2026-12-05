@@ -106,6 +106,12 @@ def validate_target(value):
         if name is None: raise SNIError("target is required")
         return name
 
+def managed_check(target,port,policy_path,allow_private):
+    """Managed modda hedefi ağ politikasına göre bağlantıdan önce yeniden doğrular."""
+    from netpolicy import load_policy, check_target
+    decision=check_target(target,port,load_policy(policy_path),allow_private=allow_private)
+    return {"policy":policy_path,"address_class":decision.category,"private_approved":allow_private}
+
 def main():
     p=argparse.ArgumentParser(description="Authorized targets only")
     p.add_argument("mode",choices=["host","tls","ssh"])
@@ -114,6 +120,9 @@ def main():
     p.add_argument("--server-name")
     p.add_argument("--known-hosts")
     p.add_argument("--openssl",default="openssl")
+    # Managed mod: worker tarafından verilir; politika bağlantıdan önce uygulanır
+    p.add_argument("--network-policy",help="managed mode: enforce this network policy before connecting")
+    p.add_argument("--allow-private",action="store_true",help="managed mode: private target has an explicit approval")
     a=p.parse_args()
     try:
         a.target=validate_target(a.target)
@@ -121,7 +130,19 @@ def main():
     except SNIError as exc:
         p.error(f"invalid target/name: {exc}")
     if a.port is not None and not 1<=a.port<=65535: p.error("invalid port")
-    result=host() if a.mode=="host" else tls_scan(a.target,a.port or 443,a.openssl,a.server_name) if a.mode=="tls" else ssh_scan(a.target,a.port or 22,a.known_hosts)
-    print(json.dumps({"version":VERSION,"timestamp":datetime.now(timezone.utc).isoformat(),"mode":a.mode,"target":a.target,"result":result},indent=2))
+    port=a.port or (443 if a.mode=="tls" else 22)
+    # Worker ortamında politika olmadan çalışmak yasaktır (fail-closed)
+    if os.environ.get("QA_SCANNER_WORKER")=="1" and not a.network_policy and a.mode!="host":
+        p.error("managed scanner worker requires --network-policy")
+    if a.allow_private and not a.network_policy: p.error("--allow-private requires --network-policy")
+    context={"execution_context":"standalone","network_policy":None}
+    if a.network_policy and a.mode!="host":
+        from netpolicy import NetworkPolicyError, TargetDenied
+        try:
+            context={"execution_context":"managed","network_policy":managed_check(a.target,port,a.network_policy,a.allow_private)}
+        except (NetworkPolicyError,TargetDenied) as exc:
+            p.error(f"target denied by network policy: {exc}")
+    result=host() if a.mode=="host" else tls_scan(a.target,port,a.openssl,a.server_name) if a.mode=="tls" else ssh_scan(a.target,port,a.known_hosts)
+    print(json.dumps({"version":VERSION,"timestamp":datetime.now(timezone.utc).isoformat(),"mode":a.mode,"target":a.target,**context,"result":result},indent=2))
 
 if __name__=="__main__": main()

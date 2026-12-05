@@ -1,0 +1,11 @@
+{
+  "schema": "qa-network-policy-1",
+  "comment": "Copy to deploy/network-policy.json (git-ignored) and list EVERY Docker subnet of this deployment plus host management networks. Managed scanning is disabled while this file is missing or invalid.",
+  "protected_networks": [
+    {"network": "172.30.10.0/24", "label": "compose backend (example)"},
+    {"network": "172.30.11.0/24", "label": "compose scanner_egress (example)"},
+    {"network": "172.30.12.0/24", "label": "compose frontend (example)"},
+    {"network": "172.17.0.0/16", "label": "docker0 default bridge (example)"}
+  ],
+  "private_networks": []
+}
