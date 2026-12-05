@@ -5,6 +5,7 @@ from django.conf import settings
 from django.http import Http404
 from evidence_bundle import read, replay, verify
 from pq_signing import verify as pq_verify
+from strict_json import strict_loads
 import json
 from .models import Authorization,Job
 REPORTS={"validation":"validation-v010.json","cross":"cross-v011.json","wire":"wire-v012.json","keys":"key-lifecycle-v015.json"}
@@ -15,7 +16,7 @@ def assurance(request,section):
     data=None; error=None
     try:
         if section in REPORTS:
-            data=json.loads(read(root/REPORTS[section]))
+            data=strict_loads(read(root/REPORTS[section]))
             if section=="wire": data={"counts":data["counts"],"replay":replay(data)}
             elif section=="keys": data={"tests":data["tests"],"passed":data["passed"],"scope":data["scope"]}
             else: data={"counts":data["counts"],"limitations":data.get("limitations",[])}

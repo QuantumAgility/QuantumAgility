@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from contextlib import contextmanager
 from pq_signing import identity, public_der, POLICIES, export, verify
 from evidence_bundle import canonical, read, crypto, sha
+from strict_json import strict_loads
 
 def now(): return datetime.now(timezone.utc).isoformat()
 class Registry:
@@ -24,7 +25,7 @@ class Registry:
             finally:
                 if os.path.exists(tmp): os.unlink(tmp)
     def load(self):
-        return json.loads(read(self.path)) if self.path.exists() else {"schema":"qa-key-registry-1","policy":"dual-v1","keys":{},"events":[]}
+        return strict_loads(read(self.path)) if self.path.exists() else {"schema":"qa-key-registry-1","policy":"dual-v1","keys":{},"events":[]}
     def register(self,alg,public):
         kid=identity(public,alg); der=public_der(public)
         with self.edit() as s:
@@ -58,7 +59,7 @@ class Registry:
             if k["status"]!="active" or k["algorithm"]!=a: raise ValueError("not active")
         return export(report,environment,keys,output,policy)
     def verify(self,bundle,required_policy="dual-v1"):
-        s=self.load(); m=json.loads(read(bundle))["manifest"]
+        s=self.load(); m=strict_loads(read(bundle))["manifest"]
         if m["policy"]!=required_policy: raise ValueError("policy mismatch")
         with tempfile.TemporaryDirectory() as tmp:
             keys={}

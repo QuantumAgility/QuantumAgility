@@ -1,5 +1,6 @@
 """Offline signed wire evidence bundles. Trust the signer out of band."""
 import argparse, base64, hashlib, json, subprocess, tempfile, os
+from strict_json import strict_loads
 from pathlib import Path
 from datetime import datetime, timezone
 from wire_verify import parse, classify, GROUPS, LIMIT
@@ -36,8 +37,8 @@ def replay(report):
     if seen!=set(expected_cases): raise ValueError("missing cases")
     return results
 def export(report_path,key,out,environment):
-    raw=read(report_path); report=json.loads(raw); replay(report)
-    env=json.loads(read(environment))
+    raw=read(report_path); report=strict_loads(raw); replay(report)
+    env=strict_loads(read(environment))
     with tempfile.TemporaryDirectory() as tmp:
         msg=Path(tmp)/"manifest"; sig=Path(tmp)/"sig"
         pub=crypto(["pkey","-in",str(key),"-pubout","-outform","DER"])
@@ -48,7 +49,7 @@ def export(report_path,key,out,environment):
         fd=os.open(out,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
         with os.fdopen(fd,"wb") as f: f.write(canonical(bundle))
 def verify(path,pubkey):
-    bundle=json.loads(read(path)); m=bundle["manifest"]
+    bundle=strict_loads(read(path)); m=bundle["manifest"]
     if m["schema"]!="qa-wire-bundle-1" or m["signature_algorithm"]!="Ed25519": raise ValueError("schema")
     pub=crypto(["pkey","-pubin","-in",str(pubkey),"-outform","DER"])
     if sha(pub)!=m["signer_sha256"]: raise ValueError("signer mismatch")
@@ -58,7 +59,7 @@ def verify(path,pubkey):
         msg=Path(tmp)/"manifest"; sig=Path(tmp)/"sig"
         msg.write_bytes(canonical(m)); sig.write_bytes(base64.b64decode(bundle["signature"],validate=True))
         crypto(["pkeyutl","-verify","-rawin","-pubin","-inkey",str(pubkey),"-in",str(msg),"-sigfile",str(sig)])
-    return {"signature_verified":True,"report_integrity":True,"wire_replay":replay(json.loads(raw)),"signer_sha256":sha(pub),"limitations":["Signer trust requires an independently obtained public key.","Signature attests exported bytes, not original capture time or truth.","Replay checks wire classifications only, not encrypted handshake or client logs."]}
+    return {"signature_verified":True,"report_integrity":True,"wire_replay":replay(strict_loads(raw)),"signer_sha256":sha(pub),"limitations":["Signer trust requires an independently obtained public key.","Signature attests exported bytes, not original capture time or truth.","Replay checks wire classifications only, not encrypted handshake or client logs."]}
 def main():
     p=argparse.ArgumentParser(); sub=p.add_subparsers(dest="mode",required=True)
     e=sub.add_parser("export"); e.add_argument("report"); e.add_argument("key"); e.add_argument("output"); e.add_argument("environment")
