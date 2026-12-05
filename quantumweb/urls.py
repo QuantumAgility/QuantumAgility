@@ -12,3 +12,6 @@ from scans.assurance_views import assurance
 urlpatterns += [path("assurance/<str:section>/",assurance)]
 from scans.workspace import workspace,report,download
 urlpatterns += [path("workspace/<str:section>/",workspace),path("reports/<int:pk>/",report),path("reports/<int:pk>/download/",download)]
+
+from django.contrib.auth.views import LogoutView
+urlpatterns += [path("logout/", LogoutView.as_view(next_page="/admin/login/"), name="logout")]
