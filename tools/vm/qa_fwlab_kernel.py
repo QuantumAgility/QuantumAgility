@@ -1476,6 +1476,13 @@ def teardown():
     sh(["nft", "delete", "table", "inet", HOST_TABLE], check=False)
     sh(["ip", "netns", "del", FX], check=False)
     sh(["ip", "link", "del", "fxg0"], check=False)
+    sh(["pkill", "-f", f"^python3 -I {LAB}/fx_server"], check=False)
+    sh(["pkill", "-f", "^openssl s_server -quiet -accept 44.31.0.12"], check=False)
+    # Yalnızca bu harness'in oluşturduğu lab durumu (VM içinde)
+    for path in ("/var/lib/qa-egress", "/var/lib/quantumagility", "/etc/quantumagility", "/etc/qa-lab", "/run/qa-fx", LAB):
+        shutil.rmtree(path, ignore_errors=True)
+    if os.path.isdir(OUT):
+        os.rename(OUT, f"{OUT}.{int(time.time())}")
 
 
 def main():
