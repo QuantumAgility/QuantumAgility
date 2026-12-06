@@ -2,8 +2,12 @@ services:
   web:
     environment:
       QA_HTTPS: '1'
+      QA_TRUSTED_PROXY_IPS: '10.250.11.2'
     ports: !reset []
-    networks: [backend, frontend]
+    networks:
+      backend: {}
+      frontend:
+        ipv4_address: 10.250.11.3
   proxy:
     image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     environment:
@@ -16,7 +20,9 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - qa_caddy_data:/data
       - qa_caddy_config:/config
-    networks: [frontend]
+    networks:
+      frontend:
+        ipv4_address: 10.250.11.2
     cap_drop: [ALL]
     security_opt: ['no-new-privileges:true']
     restart: unless-stopped

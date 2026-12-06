@@ -39,6 +39,8 @@ jobs:
         run: tools/ci_celery_e2e.sh qa-runtime:${{ github.run_id }} redis:7-alpine@sha256:efc27681bf81e6ed55cb581718b7818c6c04c39b1f9aa40854edd3ea2241b6ed
       - name: Broker ACL isolation integration
         run: tools/ci_broker_isolation.sh qa-runtime:${{ github.run_id }} redis:7-alpine@sha256:efc27681bf81e6ed55cb581718b7818c6c04c39b1f9aa40854edd3ea2241b6ed postgres:16@sha256:33f923b05f64ca54ac4401c01126a6b92afe839a0aa0a52bc5aeb5cc958e5f20
+      - name: Trusted proxy integration
+        run: tools/ci_proxy_integration.sh qa-runtime:${{ github.run_id }} postgres:16@sha256:33f923b05f64ca54ac4401c01126a6b92afe839a0aa0a52bc5aeb5cc958e5f20 caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
       - name: PostgreSQL integration tests
         run: |
           set -eu

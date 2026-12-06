@@ -54,6 +54,15 @@ TWO_FACTOR_PATCH_ADMIN=True
 TWO_FACTOR_ISSUER='QuantumAgility'
 
 QA_HTTPS = os.getenv('QA_HTTPS') == '1'
+from ipaddress import ip_address
+from django.core.exceptions import ImproperlyConfigured
+try:
+    QA_TRUSTED_PROXY_IPS = frozenset(str(ip_address(v.strip())) for v in os.getenv('QA_TRUSTED_PROXY_IPS', '').split(',') if v.strip())
+except ValueError:
+    raise ImproperlyConfigured('Invalid trusted proxy IP configuration') from None
+if QA_HTTPS and not QA_TRUSTED_PROXY_IPS:
+    raise ImproperlyConfigured('HTTPS requires explicit trusted proxy IPs')
+MIDDLEWARE.insert(0, 'quantumweb.security.TrustedProxyHeaders')
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'Lax'
 CSRF_COOKIE_SAMESITE = 'Lax'
