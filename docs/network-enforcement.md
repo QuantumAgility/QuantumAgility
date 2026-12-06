@@ -240,10 +240,37 @@ internet; the other guests on that network are currently shut off, and libvirt
 rejects forwarding into other libvirt networks (CI network). The production host
 firewall is **not** changed. Instead the VM confines itself: `qa_lab_guard`
 (in the VM's `/etc/nftables.conf`, re-loaded atomically by every nftables
-reload) drops every new connection leaving the VM's uplink (only DHCP renewal and
-replies are allowed) and accepts inbound SSH only from the network gateway. The
-preflight proves it with negative controls (internet, gateway SSH, gateway DNS
-blocked; drop counter increasing). All test targets are synthetic fixtures inside
+reload) has **no generic established/related accept**: on the uplink it accepts
+only inbound SSH from the network gateway, the replies of that SSH session and
+DHCP; everything else in both directions and all forwarded traffic is dropped, so
+connections opened during provisioning die when the guard loads (conntrack is
+also flushed inside the VM). The preflight proves it with negative controls
+(internet, gateway SSH, gateway DNS and — after the transfer — container egress),
+each requiring a failed connection **and** a counter delta ≥ 1 on the named drop
+rule, plus a structural check of the accept rules.
+
+### Offline transfer
+
+After the guard is active the VM cannot download anything.
+`tools/vm/qa-fwlab-transfer.sh <commit>` (host, non-root) pins the VM's SSH host
+key through the hypervisor's qemu-guest-agent channel (no trust on first use),
+builds the test, probe, probe-net and sshd images and a source archive from a
+clean `git archive` of the commit, writes a manifest (file SHA-256, image IDs,
+source tree digest) and streams everything over SSH. Inside the VM nothing is
+loaded until the checksums, the source tree digest and every image ID match.
+Host tools (nft, conntrack, socat, tcpdump, dig, nc, jq, python3) are installed by
+cloud-init before the guard; Python dependencies exist only inside the images.
+
+### Lab script safety
+
+`qa-fwlab-create` claims every path before creating it (the path must not exist)
+and records its inode afterwards; rollback removes only root-owned, non-symlink
+entries whose identity is unchanged, including partial output of `qemu-img`,
+`cloud-localds` or `install`, and undefines the domain only if its description
+carries this run's random lab id (covers a half-finished `virt-install`). An
+existing lab directory, its parent and a cached base image must be root-owned,
+not group/world-writable and not symlinks; the base image must be a regular,
+single-link, standalone qcow2 that matches the signed checksum. All test targets are synthetic fixtures inside
 the VM (Docker networks, including fixtures with otherwise-public addresses that
 never leave the VM). Residual: during provisioning (package download, a few
 minutes) the guard is not yet active.

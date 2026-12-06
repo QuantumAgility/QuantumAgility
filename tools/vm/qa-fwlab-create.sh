@@ -33,16 +33,39 @@ CONNECT=qemu:///system
 die() { echo "qa-fwlab-create: $*" >&2; exit 3; }
 
 # ---- rollback: yalnızca bu çalıştırmada oluşturulanlar --------------------------------------
-CREATED_FILES=(); CREATED_DIR=""; DEFINED_DOMAIN=""; WORK=""; OK=0
+# Her yol oluşturulmadan ÖNCE sahiplenilir (yolun var olmadığı doğrulanır). Oluşturma yarıda kalsa
+# bile (qemu-img, cloud-localds, install) kalan dosya bu çalıştırmaya aittir. Temizlikte silinmeden
+# önce: sembolik bağlantı değil, sahibi root, normal dosya/dizin ve (kaydedildiyse) aynı inode.
+# Domain yalnızca açıklaması bu çalıştırmanın rastgele lab kimliğini taşıyorsa geri alınır.
+OWNER_UID=${QA_FWLAB_OWNER_UID:-0}       # yalnızca script testleri için değiştirilir
+CLAIMED=(); declare -A INODE=(); LABID=""; WORK=""; OK=0
+claim() {                                # claim <yol>: yok olmalı; sonra oluşturulabilir
+  [ ! -e "$1" ] && [ ! -L "$1" ] || die "refusing to use existing $1"
+  CLAIMED+=("$1")
+}
+created() { INODE["$1"]=$(stat -c %d:%i -- "$1"); }   # created <yol>: oluşturma tamamlandı
+owned_by_run() {
+  local p=$1
+  [ -e "$p" ] && [ ! -L "$p" ] || return 1
+  [ "$(stat -c %u -- "$p")" = "$OWNER_UID" ] || return 1
+  [ -z "${INODE[$p]:-}" ] || [ "$(stat -c %d:%i -- "$p")" = "${INODE[$p]}" ] || return 1
+  return 0
+}
 rollback() {
   [ "$OK" = 1 ] && { [ -n "$WORK" ] && rm -rf -- "$WORK"; return; }
   echo "qa-fwlab-create: failed; rolling back resources created by this run" >&2
-  if [ -n "$DEFINED_DOMAIN" ]; then
-    virsh -c "$CONNECT" destroy "$DEFINED_DOMAIN" >/dev/null 2>&1 || true
-    virsh -c "$CONNECT" undefine "$DEFINED_DOMAIN" --nvram >/dev/null 2>&1 || virsh -c "$CONNECT" undefine "$DEFINED_DOMAIN" >/dev/null 2>&1 || true
+  if [ -n "$LABID" ] && [ "$(virsh -c "$CONNECT" desc "$NAME" 2>/dev/null)" = "qa-fwlab:$LABID" ]; then
+    virsh -c "$CONNECT" destroy "$NAME" >/dev/null 2>&1 || true
+    virsh -c "$CONNECT" undefine "$NAME" --nvram >/dev/null 2>&1 || virsh -c "$CONNECT" undefine "$NAME" >/dev/null 2>&1 || true
   fi
-  for ((i=${#CREATED_FILES[@]}-1; i>=0; i--)); do rm -f -- "${CREATED_FILES[$i]}"; done
-  [ -n "$CREATED_DIR" ] && rmdir -- "$CREATED_DIR" 2>/dev/null || true
+  for ((i=${#CLAIMED[@]}-1; i>=0; i--)); do
+    p=${CLAIMED[$i]}
+    if owned_by_run "$p"; then
+      if [ -d "$p" ]; then rmdir -- "$p" 2>/dev/null || echo "kept non-empty $p" >&2; else rm -f -- "$p"; fi
+    elif [ -e "$p" ] || [ -L "$p" ]; then
+      echo "not removing $p: ownership or identity changed" >&2
+    fi
+  done
   [ -n "$WORK" ] && rm -rf -- "$WORK"
 }
 trap rollback EXIT
@@ -61,8 +84,15 @@ virsh -c "$CONNECT" dominfo "$NAME" >/dev/null 2>&1 && die "domain $NAME already
 net_xml=$(virsh -c "$CONNECT" net-dumpxml default) || die "libvirt network 'default' not found"
 [ "$(virsh -c "$CONNECT" net-info default | awk '/^Active:/{print $2}')" = yes ] || die "network 'default' not active (would need a host firewall change)"
 grep -q "<forward mode='nat'" <<<"$net_xml" || die "network 'default' is not a NAT network"
+safe_dir() {                             # root'a ait, sembolik bağlantı değil, grup/diğerleri yazamaz
+  [ -d "$1" ] && [ ! -L "$1" ] || die "$1 is not a real directory"
+  [ "$(stat -c %u:%g -- "$1")" = "$OWNER_UID:$OWNER_UID" ] || die "$1 not owned by root:root"
+  [ $(( 0$(stat -c %a -- "$1") & 022 )) = 0 ] || die "$1 is group/world-writable"
+}
+safe_dir "$(dirname "$DIR")"
+[ ! -e "$DIR" ] && [ ! -L "$DIR" ] || safe_dir "$DIR"
 for f in "$DIR/$NAME.qcow2" "$DIR/$NAME-seed.iso" "$DIR/.qa-fwlab-id"; do
-  [ ! -e "$f" ] || die "refusing to overwrite existing $f"
+  [ ! -e "$f" ] && [ ! -L "$f" ] || die "refusing to overwrite existing $f"
 done
 avail_mb=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
 [ "$avail_mb" -gt $((RAM_MB + 16384)) ] || die "not enough available memory (${avail_mb} MB)"
@@ -96,23 +126,30 @@ fprs=$(gpg --batch --quiet --with-colons --show-keys "$WORK/docker.asc" | awk -F
 [ "$fprs" = "$DOCKER_FPR" ] || die "Docker repository key fingerprint mismatch: got '${fprs//$'\n'/,}'"
 
 # ---- base image: imzalı checksum -------------------------------------------------------------
-if [ ! -d "$DIR" ]; then install -d -o root -g root -m 0711 "$DIR"; CREATED_DIR=$DIR; fi
+if [ ! -e "$DIR" ] && [ ! -L "$DIR" ]; then claim "$DIR"; install -d -o root -g root -m 0711 "$DIR"; created "$DIR"; fi
+safe_dir "$DIR"
 curl -fsSL --proto '=https' --tlsv1.2 -o "$WORK/SHA256SUMS" "$URL/SHA256SUMS"
 curl -fsSL --proto '=https' --tlsv1.2 -o "$WORK/SHA256SUMS.gpg" "$URL/SHA256SUMS.gpg"
 gpgv --keyring /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg "$WORK/SHA256SUMS.gpg" "$WORK/SHA256SUMS" 2>/dev/null \
   || die "SHA256SUMS signature invalid"
 expected=$(awk -v f="$IMG" '$2==f || $2=="*"f {print $1}' "$WORK/SHA256SUMS")
 [ "${#expected}" = 64 ] || die "no checksum for $IMG"
-if [ ! -e "$DIR/$IMG" ]; then
+if [ ! -e "$DIR/$IMG" ] && [ ! -L "$DIR/$IMG" ]; then
   curl -fsSL --proto '=https' --tlsv1.2 -o "$WORK/$IMG" "$URL/$IMG"
   [ "$(sha256sum "$WORK/$IMG" | awk '{print $1}')" = "$expected" ] || die "image checksum mismatch"
-  install -o root -g root -m 0644 "$WORK/$IMG" "$DIR/$IMG"; CREATED_FILES+=("$DIR/$IMG")
+  claim "$DIR/$IMG"; install -o root -g root -m 0644 "$WORK/$IMG" "$DIR/$IMG"; created "$DIR/$IMG"
 else
+  # Önceden indirilmiş base image: normal dosya, root'a ait, tek bağlantı, yazılamaz, backing file yok
+  [ -f "$DIR/$IMG" ] && [ ! -L "$DIR/$IMG" ] || die "$DIR/$IMG is not a regular file"
+  [ "$(stat -c %u:%h -- "$DIR/$IMG")" = "$OWNER_UID:1" ] || die "$DIR/$IMG has unexpected owner or link count"
+  [ $(( 0$(stat -c %a -- "$DIR/$IMG") & 022 )) = 0 ] || die "$DIR/$IMG is group/world-writable"
   [ "$(sha256sum "$DIR/$IMG" | awk '{print $1}')" = "$expected" ] || die "existing $DIR/$IMG does not match the signed checksum"
 fi
+qemu-img info --output=json "$DIR/$IMG" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("format")=="qcow2" and "backing-filename" not in d else 1)' \
+  || die "base image must be a standalone qcow2"
 
 # ---- cloud-init: Python ile JSON (YAML'ın alt kümesi) olarak üretilir ---------------------------
-LABID=$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')
+LABID=$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')   # domain rollback kimliği
 python3 -I - "$WORK" "$NAME" "$KEY" "$DOCKER_VERSION" <<'PY'
 import json, sys, os
 work, name, key, docker_version = sys.argv[1:5]
@@ -129,24 +166,24 @@ cat > /etc/nftables.conf <<EOF
 flush ruleset
 # qa_lab_guard: lab VM uplink'ten yeni bağlantı başlatamaz; içeri yalnızca gateway'den SSH.
 table inet qa_lab_guard {
+  # Genel established/related kabulü YOKTUR: kurulum sırasında açılmış dış bağlantılar guard
+  # yüklendiği anda iki yönde de düşer. Yalnızca gateway'den gelen SSH ve DHCP.
   chain input {
     type filter hook input priority filter - 20; policy accept;
-    iifname "$IF" ct state established,related accept
-    iifname "$IF" ip saddr $GW tcp dport 22 accept
-    iifname "$IF" udp sport 67 udp dport 68 accept
-    iifname "$IF" counter drop
+    iifname "$IF" ip saddr $GW tcp dport 22 accept comment "qa-guard-in-ssh"
+    iifname "$IF" udp sport 67 udp dport 68 accept comment "qa-guard-in-dhcp"
+    iifname "$IF" counter drop comment "qa-guard-in-drop"
   }
   chain output {
     type filter hook output priority filter - 20; policy accept;
-    oifname "$IF" ct state established,related accept
-    oifname "$IF" udp sport 68 udp dport 67 accept comment "DHCP lease renewal only"
-    oifname "$IF" counter drop
+    oifname "$IF" ip daddr $GW tcp sport 22 ct state established accept comment "qa-guard-out-ssh-reply"
+    oifname "$IF" udp sport 68 udp dport 67 accept comment "qa-guard-out-dhcp"
+    oifname "$IF" counter drop comment "qa-guard-out-drop"
   }
   chain forward {
     type filter hook forward priority filter - 20; policy accept;
-    oifname "$IF" ct state established,related accept
-    oifname "$IF" counter drop
-    iifname "$IF" counter drop
+    oifname "$IF" counter drop comment "qa-guard-fwd-out-drop"
+    iifname "$IF" counter drop comment "qa-guard-fwd-in-drop"
   }
 }
 EOF
@@ -154,6 +191,8 @@ nft -c -f /etc/nftables.conf
 systemctl enable nftables
 systemctl restart nftables
 nft list table inet qa_lab_guard >/dev/null
+# Kurulumdan kalan bağlantı izleri de silinir (yalnızca bu VM'de; kurallar zaten durumsuzdur)
+conntrack -F >/dev/null 2>&1 || true
 '''
 doc = {
     "hostname": name, "disable_root": True, "ssh_pwauth": False, "package_update": True,
@@ -191,16 +230,16 @@ with open(os.path.join(work, "meta-data"), "w") as f:
 PY
 
 # ---- disk, seed, domain ----------------------------------------------------------------------
-qemu-img create -q -f qcow2 -F qcow2 -b "$DIR/$IMG" "$DIR/$NAME.qcow2" "${DISK_GB}G"; CREATED_FILES+=("$DIR/$NAME.qcow2")
-cloud-localds "$DIR/$NAME-seed.iso" "$WORK/user-data" "$WORK/meta-data"; CREATED_FILES+=("$DIR/$NAME-seed.iso")
-install -o root -g root -m 0600 /dev/null "$DIR/.qa-fwlab-id"; CREATED_FILES+=("$DIR/.qa-fwlab-id")
+claim "$DIR/$NAME.qcow2"; qemu-img create -q -f qcow2 -F qcow2 -b "$DIR/$IMG" "$DIR/$NAME.qcow2" "${DISK_GB}G"; created "$DIR/$NAME.qcow2"
+claim "$DIR/$NAME-seed.iso"; cloud-localds "$DIR/$NAME-seed.iso" "$WORK/user-data" "$WORK/meta-data"; created "$DIR/$NAME-seed.iso"
+claim "$DIR/.qa-fwlab-id"; install -o root -g root -m 0600 /dev/null "$DIR/.qa-fwlab-id"; created "$DIR/.qa-fwlab-id"
 printf '%s\n' "$LABID" > "$DIR/.qa-fwlab-id"
 virt-install --connect "$CONNECT" --name "$NAME" --memory "$RAM_MB" --vcpus "$VCPUS" \
   --metadata "title=$TITLE,description=qa-fwlab:$LABID" \
   --disk "path=$DIR/$NAME.qcow2,format=qcow2,bus=virtio" --disk "path=$DIR/$NAME-seed.iso,device=cdrom" \
   --osinfo ubuntu24.04 --network network=default,model=virtio --graphics none --console pty,target_type=serial \
+  --channel unix,target.type=virtio,name=org.qemu.guest_agent.0 \
   --import --noautoconsole
-DEFINED_DOMAIN=$NAME
 virsh -c "$CONNECT" autostart --disable "$NAME" >/dev/null
 [ "$(virsh -c "$CONNECT" domstate "$NAME")" = running ] || virsh -c "$CONNECT" start "$NAME" >/dev/null
 OK=1

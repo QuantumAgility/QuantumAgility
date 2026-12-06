@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # qa-fwlab-01 İÇİNDE çalışır (labadmin, VM içi sudo): cloud-init sonrası ortamı gerçekten ölçer.
 # Kernel testleri ancak bütün kontroller geçerse başlar. Çıktı: satır başına PASS/FAIL + JSON özet.
-# Kullanım (host'tan): ssh -i ~/.ssh/qa-fwlab labadmin@<vm> 'bash -s' < tools/vm/qa-fwlab-preflight.sh
+# Kullanım (host'tan): ssh … labadmin@<vm> 'bash -s' < tools/vm/qa-fwlab-preflight.sh            (aktarım öncesi)
+#                     ssh … labadmin@<vm> 'bash -s -- <image>' < tools/vm/qa-fwlab-preflight.sh  (aktarım sonrası)
 set -uo pipefail
 fails=0; declare -A facts
 pass() { echo "PASS $*"; }; fail() { echo "FAIL $*"; fails=$((fails+1)); }
@@ -26,14 +27,48 @@ want br_netfilter "$(grep -c '^br_netfilter ' /proc/modules)" 0
 want docker_key_fpr "$(gpg --batch --quiet --with-colons --show-keys /etc/apt/keyrings/docker.asc | awk -F: '$1=="pub"{p=1;next} p&&$1=="fpr"{print $10;p=0}')" 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 want lab_guard_table "$(sudo nft list table inet qa_lab_guard >/dev/null 2>&1 && echo present || echo missing)" present
 want lab_guard_in_config "$(sudo grep -c 'table inet qa_lab_guard' /etc/nftables.conf)" 1
-# Lab guard'ın gerçekten çalıştığı: VM'den dışarı hiçbir yeni bağlantı kurulamamalı
+# Lab guard'ın gerçekten çalıştığı: her negatif test, ilgili adlı drop kuralının sayacını test
+# öncesi ve sonrası okur; bağlantı başarısız olmalı VE sayaç en az 1 artmalıdır (yalnızca mutlak
+# değer yeterli değildir: başka bir nedenle başarısız olan bağlantı kuralı kanıtlamaz).
+counter() {   # counter <chain> <comment>
+  sudo nft -j list chain inet qa_lab_guard "$1" | python3 -c '
+import json, sys
+want = sys.argv[1]
+for item in json.load(sys.stdin)["nftables"]:
+    rule = item.get("rule")
+    if rule and rule.get("comment") == want:
+        print(sum(e["counter"]["packets"] for e in rule["expr"] if "counter" in e)); break
+else:
+    print(-1)' "$2"
+}
+negative() {  # negative <name> <chain> <comment> <command...>
+  local name=$1 chain=$2 comment=$3; shift 3
+  local before after result
+  before=$(counter "$chain" "$comment")
+  if "$@" >/dev/null 2>&1; then result=open; else result=blocked; fi
+  after=$(counter "$chain" "$comment")
+  facts[$name]="$result delta=$((after - before))"
+  if [ "$before" -ge 0 ] && [ "$result" = blocked ] && [ $((after - before)) -ge 1 ]; then
+    pass "$name: blocked, $comment +$((after - before))"
+  else
+    fail "$name: result=$result $comment before=$before after=$after"
+  fi
+}
 gw=$(ip -j route show default | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["gateway"])')
-blocked() { timeout 4 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null && echo open || echo blocked; }
-want guard_internet_tcp443 "$(blocked 1.1.1.1 443)" blocked
-want guard_host_gateway_ssh "$(blocked "$gw" 22)" blocked
-want guard_dns_gateway "$(timeout 4 dig +time=2 +tries=1 @"$gw" example.com >/dev/null 2>&1 && echo open || echo blocked)" blocked
-facts[guard_drop_packets]=$(sudo nft -j list chain inet qa_lab_guard output | python3 -c 'import json,sys; print(sum(e["counter"]["packets"] for r in json.load(sys.stdin)["nftables"] if "rule" in r for e in r["rule"]["expr"] if "counter" in e))')
-[ "${facts[guard_drop_packets]}" -gt 0 ] && pass "guard output drop counter = ${facts[guard_drop_packets]}" || fail "guard counter did not increase"
+tcp() { timeout 4 bash -c "exec 3<>/dev/tcp/$1/$2"; }
+negative guard_internet_tcp443 output qa-guard-out-drop tcp 1.1.1.1 443
+negative guard_host_gateway_ssh output qa-guard-out-drop tcp "$gw" 22
+negative guard_dns_gateway output qa-guard-out-drop timeout 4 dig +time=2 +tries=1 @"$gw" example.com
+# Yapısal kontrol: genel established/related kabulü olmamalı (kurulum bağlantıları yaşamaz)
+want guard_no_generic_established "$(sudo nft list table inet qa_lab_guard | grep -c -E 'ct state (established,related|related)')" 0
+want guard_output_accepts "$(sudo nft list chain inet qa_lab_guard output | grep -c ' accept ')" 2
+# Aktarımdan sonra: container trafiği de forward chain'de düşmeli (argüman: yüklenmiş bir image)
+if [ -n "${1:-}" ]; then
+  negative guard_container_egress forward qa-guard-fwd-out-drop \
+    sudo docker run --rm --network bridge --entrypoint python3 "$1" -c 'import socket; socket.create_connection(("1.1.1.1", 443), timeout=3)'
+else
+  echo "SKIP guard_container_egress (run again with an image argument after the offline transfer)"
+fi
 python3 - "$fails" <<EOF
 import json, sys
 facts = {$(for k in "${!facts[@]}"; do printf '"%s": "%s", ' "$k" "${facts[$k]//\"/}"; done)}
