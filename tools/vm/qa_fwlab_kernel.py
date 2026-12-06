@@ -1341,6 +1341,7 @@ def t27():
 
 def t28():
     pid0 = probe_pid()
+    ns0 = netns_of(pid0)
     clear_approvals()
     approve("44.31.0.12", 443, "LAB-T28")
     j = job()
@@ -1353,6 +1354,7 @@ def t28():
     sh(["docker", "restart", cid_of(PROJECT, "probe-net")], timeout=120)
     time.sleep(8)
     pid1 = probe_pid()
+    ns1 = netns_of(pid1)
     probe_ns = sh(["docker", "exec", cid_of(PROJECT, "probe"), "readlink", "/proc/self/ns/net"], check=False).stdout.strip()
     marker_new = sh(["docker", "exec", cid_of(PROJECT, "probe-net"), "cat", "/run/qa-netns/ready"]).stdout
     split = probe_scan("44.31.0.12", 443)
@@ -1361,13 +1363,14 @@ def t28():
     healed = probe_scan("44.31.0.12", 443)
     grants = json.load(open("/var/lib/qa-egress/grants.json"))
     ok = first.get("probe", {}).get("ok") and replay_probe["probe"].get("code") == "replayed_job" \
-        and netns_of(pid1) in marker_new and netns_of(pid0) in marker_ns and probe_ns not in marker_new \
+        and ns1 in marker_new and ns0 in marker_ns and ns0 != ns1 and probe_ns == ns0 \
         and split.get("probe", {}).get("code") == "kernel_gate" and healed.get("probe", {}).get("ok")
     record("T28", "Probe restart / probe-net restart: grants and journals consistent, marker re-issued",
            "probe restart keeps its job journal (same job id → replayed_job); probe-net restart issues a marker for the new "
            "namespace; a probe left in the old namespace is refused by the gate; recreating the probe heals",
            {"first": first.get("probe"), "replay_after_probe_restart": replay_probe["probe"], "marker_before": marker_ns.strip(),
-            "marker_after_probe_net_restart": marker_new.strip(), "probe_ns_after": probe_ns,
+            "marker_after_probe_net_restart": marker_new.strip(), "probe_ns_after": probe_ns, "probe_net_ns_before": ns0,
+            "probe_net_ns_after": ns1,
             "scan_with_split_namespaces": split.get("probe"), "after_recreate": healed.get("probe"),
             "saved_grants": len(grants)}, ok)
     clear_approvals()
