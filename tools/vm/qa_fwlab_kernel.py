@@ -653,7 +653,7 @@ def probe_scan(ip, port, grant=True, job_id=None):
         if out["grant"]["status"] != "granted":
             return out
     env = ["-e", "CASE=probe", "-e", f"JOB={job_id}", "-e", f"IP={ip}", "-e", f"PORT={port}", "-e", "SNI=fixture.qa-lab.test",
-           "-e", "POLICY=/etc/qa/network-policy.json", "-e", "CLASS=public", "-e", "PRIVATE=0", "-e", "TIMEOUT=140"]
+           "-e", "POLICY=/etc/qa/network-policy.json", "-e", "CLASS=global", "-e", "PRIVATE=0", "-e", "TIMEOUT=140"]
     cid = sh(["docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={PROJECT}",
               "--filter", "label=com.docker.compose.service=scanner"]).stdout.split()[0]
     # /app/tools runtime kullanıcılarına kapalı (image ayarı); istemci stdin'den verilir (probe_integration.sh ile aynı yaklaşım)
