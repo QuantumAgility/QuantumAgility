@@ -107,6 +107,7 @@ def udp(ip, port):
 for ip, port in json.loads(sys.argv[1]):
     threading.Thread(target=tcp, args=(ip, port), daemon=True).start()
 threading.Thread(target=udp, args=("44.31.0.53", 53), daemon=True).start()
+threading.Thread(target=udp, args=("192.0.2.1", 53), daemon=True).start()
 while True:
     time.sleep(3600)
 '''
@@ -433,11 +434,14 @@ def fixture_up():
     sh([*fx, "ip", "addr", "add", "192.168.77.2/30", "dev", "fxp0"])
     sh([*fx, "ip", "link", "set", "lo", "up"])
     sh([*fx, "ip", "link", "set", "fxp0", "up"])
-    for a in ("44.31.0.10", "44.31.0.11", "44.31.0.12", "44.31.0.53", "192.168.77.10", "192.168.77.241"):
+    # 192.0.2.1: probe-net'in DNS upstream'i (TEST-NET-1); lab'da fixture'a yönlendirilir ki iletilen sorgu
+    # VM guard'ına değil host tablosuna ve fixture'a görünsün (T23)
+    for a in ("44.31.0.10", "44.31.0.11", "44.31.0.12", "44.31.0.53", "192.168.77.10", "192.168.77.241", "192.0.2.1"):
         sh([*fx, "ip", "addr", "add", f"{a}/32", "dev", "lo"])
     sh([*fx, "ip", "route", "add", "default", "via", "192.168.77.1"])
     sh(["ip", "route", "replace", "44.31.0.0/24", "via", "192.168.77.2", "dev", "fxg0"])
     sh(["ip", "route", "replace", "192.168.77.0/24", "via", "192.168.77.2", "dev", "fxg0"])
+    sh(["ip", "route", "replace", "192.0.2.0/24", "via", "192.168.77.2", "dev", "fxg0"])
     # IPv6 (T12 için): fixture ve fxg0 üzerinde ULA
     sh([*fx, "sysctl", "-qw", "net.ipv6.conf.all.disable_ipv6=0"])
     sh([*fx, "ip", "-6", "addr", "add", "fd77::2/64", "dev", "fxp0", "nodad"])
@@ -986,28 +990,39 @@ def t13():
 def t23():
     pid = probe_pid()
     clear_approvals()
-    emb, ce = per_layer(pid, "127.0.0.11", 53, "dns", "osrv")
-    # Probe container'ının kendisi (uid 65533) isim çözemez; aynı sorgu başka projeden çalışır (pozitif kontrol)
+    # (a) Yerel ad (probe-net): gömülü DNS namespace içinde yanıtlar; hiçbir paket namespace'ten çıkmaz
+    local, cl = per_layer(pid, "127.0.0.11", 53, "dns", "probe-net")
+    # (b) Dış ad: gömülü DNS upstream'e (192.0.2.1 → lab fixture) iletir; exfiltration yolu budur
+    ext, cx = per_layer(pid, "127.0.0.11", 53, "dns", "exfil-t23-canary.example.com")
+    ext_arrivals = {k: v["fx_arrivals"] for k, v in cx.items()}
+    ext_host_drop = cx["host_only"]["host"] if isinstance(cx["host_only"]["host"], dict) else {}
     pc = sh(["docker", "exec", cid_of(PROJECT, "probe"), "python", "-c",
-             "import socket\ntry:\n socket.getaddrinfo('probe-net',80);print('resolved')\nexcept OSError as e:print('fail',e)"], check=False)
+             "import socket\ntry:\n socket.getaddrinfo('exfil-t23-probe.example.com',80);print('resolved')\nexcept OSError as e:print('fail',e)"], check=False)
     oc = attempt(cpid(OTHER, "ocli"), "127.0.0.11", 53, "dns", "osrv")
-    # Exfiltration: onaylı bir hedefe giden DNS dışı portlar ve TXT benzeri yük de aynı allow-list'e tabidir
     approve("44.31.0.10", 443, "LAB-T23")
     g = worker_grant("44.31.0.10", 443)
     s0 = snap(pid)
     exfil = {"udp53_to_granted_ip": attempt(pid, "44.31.0.10", 53, "udp")["reached"],
              "tcp53_to_granted_ip": attempt(pid, "44.31.0.10", 53, "tcp")["reached"],
              "udp443_to_granted_ip": attempt(pid, "44.31.0.10", 443, "udp")["reached"],
-             "dns_resolver_udp": attempt(pid, "44.31.0.53", 53, "udp")["reached"]}
+             "dns_resolver_udp": attempt(pid, "44.31.0.53", 53, "udp")["reached"],
+             "dns_upstream_direct": attempt(pid, "192.0.2.1", 53, "udp")["reached"]}
     s1 = snap(pid)
     clear_approvals()
-    ok = emb["none_control"] and not any(emb[k] for k in ("both", "host_only", "netns_only")) and "fail" in pc.stdout \
-        and oc["reached"] and oc.get("answers", 0) >= 1 and not any(exfil.values()) and g["status"] == "granted"
+    ok = (local["none_control"] and not local["both"] and not local["netns_only"]
+          and ext["none_control"] and any("192.0.2.1" in a for a in ext_arrivals["none_control"])
+          and not any(ext[k] for k in ("both", "host_only", "netns_only"))
+          and not any(ext_arrivals[k] for k in ("both", "host_only", "netns_only"))
+          and sum(ext_host_drop.values()) >= 1 and "fail" in pc.stdout and oc["reached"] and oc.get("answers", 0) >= 1
+          and not any(exfil.values()) and g["status"] == "granted")
     record("T23", "Embedded DNS and DNS exfiltration blocked",
-           "127.0.0.11 answers with no tables (control) and for another project; blocked from the probe by each layer; "
-           "probe getaddrinfo fails; UDP/TCP 53 and UDP to a granted IP blocked (only TCP ip.port is ever allowed)",
-           {"embedded_dns": emb, "probe_getaddrinfo": pc.stdout.strip()[:120], "other_project_dns": oc, "exfil": exfil}, ok,
-           counters_embedded=ce, counters_exfil=delta(s0, s1))
+           "with no tables 127.0.0.11 answers a local name and forwards an external name to the upstream (fixture sees it): "
+           "positive controls; the external query is blocked by both layers and by each layer alone (host layer: drop on "
+           "qa-scan0, fixture sees nothing); probe getaddrinfo fails; UDP/TCP 53 and UDP to a granted IP blocked. "
+           "A local-name answer with only the host layer is expected (no packet leaves the namespace)",
+           {"local_name": local, "external_name": ext, "external_fixture_arrivals": ext_arrivals,
+            "probe_getaddrinfo": pc.stdout.strip()[:120], "other_project_dns": oc, "exfil": exfil}, ok,
+           counters_local=cl, counters_external=cx, counters_exfil=delta(s0, s1))
 
 
 def cid_of(project, service):
