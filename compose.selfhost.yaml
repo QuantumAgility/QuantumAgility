@@ -145,7 +145,9 @@ services:
       interval: 5s
       timeout: 3s
       retries: 6
-    pids_limit: 8
+    # docker exec (healthcheck) runc init iş parçacıklarıyla ~14 PID kullanır; 8 ile exec aralıklı
+    # olarak başarısız oluyordu (lab T25). Sınır yalnızca fork bombasını sınırlar.
+    pids_limit: 32
     mem_limit: 32m
     restart: unless-stopped
   probe:
