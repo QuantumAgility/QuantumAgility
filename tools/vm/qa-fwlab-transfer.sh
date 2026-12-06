@@ -7,7 +7,8 @@
 # 2. VM'in SSH host anahtarı hypervisor'ın qemu-guest-agent kanalından okunur ve ayrı bir
 #    known_hosts dosyasına sabitlenir; bütün bağlantılar StrictHostKeyChecking=yes (TOFU yok).
 # 3. Commit'in temiz `git archive` çıktısından kaynak arşivi ve test/probe/probe-net/sshd image'ları
-#    üretilir; SHA-256 özetleri, image ID'leri ve kaynak ağacı özeti bir manifest'e yazılır.
+#    üretilir; SHA-256 özetleri, image kimliği (katman diff ID'leri + kullanıcı/entrypoint/cmd/env/
+#    workdir) ve kaynak ağacı özeti bir manifest'e yazılır.
 # 4. Dosyalar SSH (stdin) ile aktarılır; VM'de özetler, image ID'leri ve kaynak özeti doğrulanmadan
 #    hiçbir şey yüklenmez.
 # VM'deki diğer araçlar (nft, conntrack, socat, tcpdump, dig, nc, jq, python3) cloud-init ile guard'dan
@@ -61,7 +62,10 @@ python3 -I - "$OUT" "$COMMIT" "$TREE" "$FILES" "${IMAGES[@]}" <<'PY'
 import hashlib, json, subprocess, sys
 out, commit, tree, files, *images = sys.argv[1:]
 sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
-ids = {i: subprocess.run(["docker", "image", "inspect", "-f", "{{.Id}}", i], capture_output=True, text=True, check=True).stdout.strip() for i in images}
+# Image kimliği: içerik (katman diff ID'leri) + güvenlikle ilgili yapılandırma. `.Id` depoya göre
+# değişir (overlay2'de config özeti, containerd deposunda manifest özeti); bu yüzden kullanılmaz.
+FIELDS = "{{json .RootFS.Layers}}|{{json .Config.User}}|{{json .Config.Entrypoint}}|{{json .Config.Cmd}}|{{json .Config.Env}}|{{json .Config.WorkingDir}}"
+ids = {i: subprocess.run(["docker", "image", "inspect", "-f", FIELDS, i], capture_output=True, text=True, check=True).stdout.strip() for i in images}
 json.dump({"commit": commit, "source_tree_sha256": tree, "source_files": int(files),
            "files": {"source.tar": sha(f"{out}/source.tar"), "images.tar": sha(f"{out}/images.tar")}, "images": ids},
           open(f"{out}/manifest.json", "w"), indent=1, sort_keys=True)
@@ -87,10 +91,11 @@ tree, files = subprocess.run(["python3", "-I", "src/tools/source_digest.py", "sr
 if (tree, int(files)) != (m["source_tree_sha256"], m["source_files"]):
     sys.exit("source tree digest mismatch")
 subprocess.run(["docker", "load", "-q", "-i", "images.tar"], check=True, stdout=subprocess.DEVNULL)
+FIELDS = "{{json .RootFS.Layers}}|{{json .Config.User}}|{{json .Config.Entrypoint}}|{{json .Config.Cmd}}|{{json .Config.Env}}|{{json .Config.WorkingDir}}"
 for image, expected in m["images"].items():
-    got = subprocess.run(["docker", "image", "inspect", "-f", "{{.Id}}", image], capture_output=True, text=True, check=True).stdout.strip()
+    got = subprocess.run(["docker", "image", "inspect", "-f", FIELDS, image], capture_output=True, text=True, check=True).stdout.strip()
     if got != expected:
-        sys.exit(f"image id mismatch: {image}")
+        sys.exit(f"image content/config mismatch: {image}")
 os.remove("images.tar")
 print(f"verified in VM: commit {m['commit'][:12]}, source tree {m['source_tree_sha256'][:12]} ({m['source_files']} files), {len(m['images'])} images")
 PY

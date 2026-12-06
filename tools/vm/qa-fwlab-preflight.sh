@@ -15,6 +15,7 @@ want os "$(. /etc/os-release; echo "$ID $VERSION_ID")" "ubuntu 24.04"
 facts[kernel]=$(uname -r); pass "kernel = ${facts[kernel]}"
 want docker_server "$(sudo docker version --format '{{.Server.Version}}' 2>/dev/null)" 29.1.3
 want docker_held "$(apt-mark showhold | grep -cx -E 'docker-ce|docker-ce-cli')" 2
+want docker_storage_driver "$(sudo docker info --format '{{.Driver}}' 2>/dev/null)" overlay2
 want docker_firewall_backend "$(sudo docker info 2>/dev/null | awk -F': ' '/Firewall Backend/{print $2; exit}')" iptables
 want docker_ipv6 "$(sudo python3 -c 'import json;print(json.load(open("/etc/docker/daemon.json")).get("ipv6"))')" False
 want iptables_backend "$(sudo iptables --version | grep -o '(legacy)')" "(legacy)"

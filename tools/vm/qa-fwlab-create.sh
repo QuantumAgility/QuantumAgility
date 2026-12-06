@@ -204,7 +204,7 @@ doc = {
         {"path": "/etc/apt/keyrings/docker.asc", "permissions": "0644", "content": docker_key},
         {"path": "/etc/apt/sources.list.d/docker.list", "permissions": "0644",
          "content": "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable\n"},
-        {"path": "/etc/docker/daemon.json", "permissions": "0644", "content": json.dumps({"firewall-backend": "iptables", "ipv6": False}) + "\n"},
+        {"path": "/etc/docker/daemon.json", "permissions": "0644", "content": json.dumps({"firewall-backend": "iptables", "ipv6": False, "features": {"containerd-snapshotter": False}}) + "\n"},
         {"path": "/usr/local/sbin/qa-lab-guard-install", "permissions": "0755", "content": guard_install},
     ],
     "runcmd": [
