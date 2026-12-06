@@ -6,8 +6,13 @@ Girdi: `docker compose ... --profile remote-scanner config --format json` (stdin
 - Worker'ın yazabildiği tek host yolu kendi istek spool'udur; ack dizini read-only'dir.
 - Helper durum dizinini yalnızca probe, read-only olarak görür.
 - privileged yoktur; NET_ADMIN yalnızca probe-net'tedir; probe capability'sizdir.
+- Probe, probe-net namespace'ini paylaşır; probe-net'in DNS upstream'i TEST-NET-1 (192.0.2.0/24) içindedir.
+  Docker gömülü DNS'i upstream host loopback'i (systemd-resolved) olduğunda sorguyu host namespace'inden
+  iletir ve host tablosunu atlar (T23); asla-açılmaz bir upstream ile sorgu probe namespace'inden çıkar ve
+  iki katman da onu düşürür.
 Secret içeren alanlar yazdırılmaz.
 """
+import ipaddress
 import json
 import sys
 
@@ -16,6 +21,19 @@ FORBIDDEN = ("/etc/quantumagility", "/var/lib/qa-egress", "/usr/local/lib/quantu
 SPOOL = "/var/lib/quantumagility/egress/requests"
 ACKS = "/var/lib/quantumagility/egress/acks"
 STATUS = "/var/lib/quantumagility/egress-status"
+DNS_SINK = ipaddress.ip_network("192.0.2.0/24")
+
+
+def _dns_sink_only(value):
+    if not isinstance(value, list) or not value:
+        return False
+    for item in value:
+        try:
+            if type(item) is not str or ipaddress.ip_address(item) not in DNS_SINK:
+                return False
+        except ValueError:
+            return False
+    return True
 
 
 def check(config):
@@ -42,6 +60,10 @@ def check(config):
             problems.append(f"{name}: cap_add {sorted(caps)}")
         if name in ("probe", "probe-net", "scanner") and svc.get("cap_drop") != ["ALL"]:
             problems.append(f"{name}: cap_drop must be ALL")
+    if "probe-net" in services and not _dns_sink_only(services["probe-net"].get("dns")):
+        problems.append("probe-net: dns must list only TEST-NET-1 addresses (embedded DNS would forward via the host)")
+    if "probe" in services and services["probe"].get("network_mode") != "service:probe-net":
+        problems.append("probe: network_mode must be service:probe-net")
     for required in ("scanner", "probe", "probe-net"):
         if required not in services:
             problems.append(f"{required}: missing (run with --profile remote-scanner)")

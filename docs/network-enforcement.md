@@ -61,7 +61,8 @@ kernel. The application database is *not* a kernel trust anchor.
    never-set, only from an allowed `ip . sport`. Backend: no egress, nothing routed
    in.
 
-Either layer alone keeps the probe at default-deny; deleting the host table
+Either layer alone keeps the probe at default-deny (for DNS this requires the
+non-loopback `dns` upstream of §5, measured in T23); deleting the host table
 (nftables reload, operator error) leaves the namespace layer intact; losing the
 namespace layer requires compromising `probe-net` (not the probe).
 
@@ -163,9 +164,22 @@ any value other than `required`/`fixture-disabled` is refused.
 
 The namespace layer drops all loopback and UDP traffic, so the probe can neither
 query `127.0.0.11` (Docker embedded DNS) nor any resolver directly; the probe code
-never resolves names. Residual (to be confirmed in T23): Docker's embedded DNS
-listener lives in the namespace and dockerd forwards queries from the host side —
-the namespace drop must be shown to stop queries before they reach it.
+never resolves names.
+
+Lab finding (T23, qa-fwlab-01): Docker's embedded DNS listener lives inside the
+probe namespace, but when its upstream is the host's loopback resolver
+(systemd-resolved, `127.0.0.53`) dockerd forwards the query **from the host
+namespace**. With only the host layer present (namespace table lost) a probe
+query to `127.0.0.11` therefore reached `127.0.0.53` and would have been
+resolved recursively — a DNS exfiltration path the host table cannot see.
+Fix: `probe-net` sets `dns: ["192.0.2.1"]` (TEST-NET-1, in the never-set). With
+a non-loopback upstream dockerd forwards from the probe namespace, so the query
+leaves through `qa-scan0` and the host layer drops it (UDP, never-set); the
+namespace layer still drops it at loopback. Measured: before the fix the
+forwarded query appeared on `lo` → `127.0.0.53`; after it, only as
+`10.250.12.2 → 192.0.2.1:53` on `qa-scan0`, dropped. `tools/check_egress_trust_boundary.py`
+fails any configuration where `probe-net` lacks a TEST-NET-1-only `dns` or the
+probe does not share the `probe-net` namespace.
 
 ## 6. Pinned networks and collision analysis
 

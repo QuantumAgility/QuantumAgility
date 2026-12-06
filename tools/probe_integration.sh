@@ -249,6 +249,8 @@ sys.exit(0 if ok else 1)' "$PROFILED"
 expect "egress trust boundary (approvals, helper state, docker socket, caps)" bash -c "echo \"\$0\" | python3 '$HERE/tools/check_egress_trust_boundary.py'" "$PROFILED"
 TAMPERED=$(python3 -c 'import json,sys; c=json.loads(sys.argv[1]); c["services"]["scanner"]["volumes"].append({"type":"bind","source":"/etc/quantumagility","target":"/x"}); print(json.dumps(c))' "$PROFILED")
 expect "negative control: worker mounting /etc/quantumagility is flagged" bash -c "! echo \"\$0\" | python3 '$HERE/tools/check_egress_trust_boundary.py' >/dev/null" "$TAMPERED"
+NODNS=$(python3 -c 'import json,sys; c=json.loads(sys.argv[1]); c["services"]["probe-net"].pop("dns",None); print(json.dumps(c))' "$PROFILED")
+expect "negative control: probe-net without a TEST-NET-1 dns upstream is flagged" bash -c "! echo \"\$0\" | python3 '$HERE/tools/check_egress_trust_boundary.py' >/dev/null" "$NODNS"
 expect "pinned networks: bridge names and subnets" python3 -c '
 import json,sys
 n=json.loads(sys.argv[1])["networks"]

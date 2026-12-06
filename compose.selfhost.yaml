@@ -134,6 +134,11 @@ services:
     networks:
       scan:
         ipv4_address: 10.250.12.2
+    # Docker gömülü DNS'i (127.0.0.11) upstream'e iletir; upstream host loopback'iyse (systemd-resolved)
+    # sorgu host namespace'inden çıkar ve host tablosunu atlar (lab T23). TEST-NET-1 upstream'i ile
+    # iletim probe namespace'inden yapılır: namespace katmanı loopback'i, host katmanı UDP'yi ve
+    # asla-açılmaz listeyi düşürür. Probe hiçbir adı çözmez.
+    dns: ["192.0.2.1"]
     volumes: ["probe_netns_ready:/run/qa-netns"]
     healthcheck:
       test: ["CMD", "nft", "list", "chain", "inet", "qa_netns", "output"]
