@@ -108,7 +108,7 @@ The selfhost dashboard links staff-only assurance pages. To populate them, creat
 Use the optional Compose overlay with `QA_TLS_HOST` set to your private IP or DNS name and `QA_TLS_PORT` (default 18443). Keep the same overlay on subsequent deployments:
 
 ```sh
-QA_TLS_HOST=192.0.2.10 docker compose --env-file .env.selfhost -f compose.selfhost.yaml -f compose.https.yaml -p quantumagility-selfhost up -d --build
+QA_TLS_HOST=<private-ip-or-dns-name> docker compose --env-file .env.selfhost -f compose.selfhost.yaml -f compose.https.yaml -p quantumagility-selfhost up -d --build
 ```
 
 Caddy issues a local CA certificate; export only its public root certificate using `docker compose exec -T proxy cat /data/caddy/pki/authorities/local/root.crt` with the same compose options. Verify its SHA-256 fingerprint through a trusted channel before importing it into client trust stores. Never export the CA private key. Preserve the Caddy data volume. The HTTP port redirects to HTTPS; the web container has no direct published port. HTTPS enables Secure cookies and sessions expire after 30 minutes without session-refreshing requests, or browser close. Background requests can refresh the timeout. Do not enter credentials before trusting the certificate.

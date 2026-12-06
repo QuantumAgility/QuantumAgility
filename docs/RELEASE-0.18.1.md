@@ -1,6 +1,6 @@
 # QuantumAgility 0.18.1 — release candidate 1
 
-Status: **RC1, not deployed; deployment needs separate approval.** Branch `hardening/v0.18.1`.
+Status: **RC1, CI passed on `7f474bb`; not deployed; deployment needs separate approval.** Branch `hardening/v0.18.1`.
 Deployment-specific values are not recorded here.
 
 ## Summary
@@ -75,8 +75,35 @@ rollback, and lists the data a schema rollback drops.
 | Migration/rollback rehearsal (0.18.0 image ↔ 0.18.1, synthetic PostgreSQL) | pass; no rows lost; evidence verifies with 0.18.0 code |
 | 0.18.0 image with 0.18.1 compose web command | login and static files served |
 
-Not yet verified: the GitHub CI run of this branch (procedure in
-`docs/CI-PRIVATE-BRANCH.md`).
+### GitHub Actions (private branch)
+
+Run `47631944934` (workflow_dispatch, run #10) on commit
+`7f474bb8b33418ac6808c859f476b65d7862c9b3`, self-hosted runner
+`quantumagility-ci-01`, other project's runner paused for the run:
+**success**, 13/13 steps, 3 min 1 s.
+
+| Step | Result |
+|---|---|
+| Build test and runtime images (`SOURCE_COMMIT` = run SHA) | pass; runtime manifest commit `7f474bb8b334`, Python 3.13.5, OpenSSL 3.5.10, lock `fd559ea3900e` |
+| Runtime image content check | pass |
+| Read-only root filesystem check | pass (validation 9/0/0, key lifecycle drill, Celery worker) |
+| Test key usage check | pass (0 violations) |
+| Unit tests | 188 run, 4 skipped (sshd-only), 0 failures |
+| SSH fixture integration | 4 run, 0 failures |
+| Celery and Redis security integration | pass (pickle refused, invalid job ids dropped, remote control ignored, password not logged) |
+| PostgreSQL integration tests | 90 run, 0 failures |
+| Full laboratory validation + outcome check | pass (no FAIL/INCONCLUSIVE in wire, cross, validation; fire drill and lifecycle passed; all signatures verified) |
+| Cleanup | images removed; see finding below |
+
+Findings from the CI run (neither changes a test result):
+
+* The cleanup removes containers with `docker rm -f` without `-v`, so the
+  anonymous volumes of the `postgres` and `redis` images survive (three per run,
+  synthetic data only). They were removed by hand after run `47631944934`; the
+  fix is a separate commit that needs its own CI run.
+* `README.md` on `main` (since `abf7bc8`) contained a real private address in
+  the HTTPS example; replaced by a placeholder. The value remains in Git
+  history and must be removed from history before the repository is made public.
 
 ## Release blockers
 
@@ -104,6 +131,8 @@ closed; review overwriting the migration's legacy reason.
 11. Self-hosted CI runner shares a Docker daemon with another project (private
     repository; mitigated by the run procedure).
 12. Production compose does not yet set `read_only: true` (tested, not enabled).
+13. A deployment-specific private address remains in Git history of `main`
+    (private repository; history rewrite required before publication).
 
 ## Deferred
 

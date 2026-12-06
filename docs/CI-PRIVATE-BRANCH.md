@@ -18,6 +18,14 @@ secrets and requests `contents: read`.
    another project's runner: during the run, stop or pause the other runner
    service so that no foreign job can see or modify this run's containers and
    images, and so this run cannot affect the other project.
+   * Idle means no `Runner.Worker` process on the VM (`ps -eo comm | grep -x Runner.Worker`
+     prints nothing) and the other runner's latest worker log ends with
+     "Job completed". Re-check immediately before stopping; never stop a runner
+     with a running worker.
+   * Stop the other runner's service with `systemctl stop` only (keep it
+     enabled) and confirm no process of its user remains.
+5. Record the daemon state before the run: images (with IDs), all containers,
+   networks, volumes, `docker system df`.
 
 ## Procedure
 
@@ -34,7 +42,12 @@ dispatch to be accepted; it does (`main` already declares it).
 ## After the run
 
 * Check the cleanup step removed `qa-ci:<run_id>`, `qa-runtime:<run_id>`,
-  `qa-ci-ssh:<run_id>` and the temporary networks.
+  `qa-ci-ssh:<run_id>` and the temporary networks, and compare images,
+  containers, networks and volumes with the recorded state. Expected
+  differences: the digest-pinned `postgres` and `redis` base images (cache) and
+  BuildKit cache growth. Any new anonymous volume
+  (`com.docker.volume.anonymous` label, created during the run) is a leak:
+  remove exactly those volumes by name.
 * Resume the other project's runner.
 * Never dispatch the workflow for refs you have not reviewed: a self-hosted
   runner with Docker access executes the ref's code with root-equivalent
