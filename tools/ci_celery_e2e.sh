@@ -15,7 +15,7 @@ cleanup() {
 trap cleanup EXIT
 docker network create --internal "${NAME}" >/dev/null
 docker run -d --name "${NAME}-redis" --network "${NAME}" "${REDIS}" redis-server --requirepass "${PASSWORD}" >/dev/null
-docker run -d --name "${NAME}-worker" --network "${NAME}" -e QA_BROKER_URL="${URL}" -e DJANGO_SECRET_KEY=ci-only \
+docker run -d --name "${NAME}-worker" --network "${NAME}" --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m --cap-drop ALL --security-opt no-new-privileges:true -e QA_BROKER_URL="${URL}" -e DJANGO_SECRET_KEY=ci-only \
   -e POSTGRES_PASSWORD=ci-only "${APP}" celery -A quantumweb worker -Q celery --concurrency=1 --loglevel=INFO >/dev/null
 
 for _ in $(seq 1 30); do

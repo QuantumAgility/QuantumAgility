@@ -112,3 +112,7 @@ QA_TLS_HOST=192.0.2.10 docker compose --env-file .env.selfhost -f compose.selfho
 ```
 
 Caddy issues a local CA certificate; export only its public root certificate using `docker compose exec -T proxy cat /data/caddy/pki/authorities/local/root.crt` with the same compose options. Verify its SHA-256 fingerprint through a trusted channel before importing it into client trust stores. Never export the CA private key. Preserve the Caddy data volume. The HTTP port redirects to HTTPS; the web container has no direct published port. HTTPS enables Secure cookies and sessions expire after 30 minutes without session-refreshing requests, or browser close. Background requests can refresh the timeout. Do not enter credentials before trusting the certificate.
+
+## Development-only components
+
+`Dockerfile.pqc`, `Dockerfile.wire`, `Dockerfile.cross`, `compose.yaml` and the non-container job modes (`QA_CONTAINER_MODE` unset) are for local development only. They are not covered by the runtime image checks, the network policy or the release procedure. Production uses `Dockerfile` (target `runtime`) with `compose.selfhost.yaml` and `compose.https.yaml`; see `docs/DEPLOY-0.18.1.md`.

@@ -27,6 +27,13 @@ def locked_packages(text):
     return sorted(m.group(1) for m in re.finditer(r"^([A-Za-z0-9_.-]+==[^\s\\]+)", text, re.M))
 
 
+def source_tree():
+    """Build context özeti: tools/source_digest.py çıktısı (özet ve dosya sayısı)."""
+    path = os.environ.get("SOURCE_DIGEST_FILE", "/opt/qa-build/source-digest")
+    digest, count = open(path, encoding="utf-8").read().split()
+    return {"sha256": digest, "files": int(count)}
+
+
 def main():
     variant, lock_path, go_path, output = sys.argv[1:5]
     with open(lock_path, "rb") as handle:
@@ -42,6 +49,7 @@ def main():
         "schema": "qa-build-manifest-1",
         "variant": variant,
         "source_commit": os.environ.get("SOURCE_COMMIT") or "unknown",
+        "source_tree_sha256": source_tree(),
         "base_images": {"go": os.environ["GO_IMAGE"], "debian": os.environ["DEBIAN_IMAGE"]},
         "build_architecture": {"dpkg": command(["dpkg", "--print-architecture"]), "machine": platform.machine()},
         "python_version": platform.python_version(),
@@ -51,6 +59,11 @@ def main():
         "apt_packages": apt,
         "dependency_lock": {"file": "requirements.lock", "sha256": hashlib.sha256(lock).hexdigest(),
                             "packages": locked_packages(lock.decode("utf-8"))},
+        "provenance": {
+            "type": "unsigned build manifest",
+            "attestation": "none",
+            "note": "Records build inputs for review. It is not a signed provenance attestation; it can be altered by anyone who can rebuild or modify the image.",
+        },
         "reproducibility": {
             "inputs_pinned": ["base image digests", "APT package versions", "Python packages with hashes", "Go toolchain image"],
             "byte_for_byte": "not verified",

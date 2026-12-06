@@ -82,6 +82,8 @@ def execute_job(job_id):
         elif settings.QA_CONTAINER_MODE:
             if job.mode not in LAB_MODES: raise PermissionError("Container mode supports lab only")
             args=[sys.executable,str(settings.BASE_DIR/"fire_drill.py")] if job.mode=="drill" else [sys.executable,str(settings.BASE_DIR/"lab_pipeline.py"),job.mode]
+        # DEVELOPMENT ONLY: aşağıdaki container dışı (QA_CONTAINER_MODE=0) modlar yerel geliştirme içindir;
+        # production compose QA_CONTAINER_MODE=1 kullanır ve bu dallara girmez.
         elif job.mode=="drill":
             args=base+["--network","none","--entrypoint","python3","quantumagility:pqc-0.4","/app/fire_drill.py"]
         elif job.mode=="tls":

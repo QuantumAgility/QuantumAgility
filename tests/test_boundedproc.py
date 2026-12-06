@@ -141,6 +141,99 @@ class RunBoundedTests(unittest.TestCase):
                 run_bounded(python("pass"), **kwargs)
 
 
+class LifecycleTests(unittest.TestCase):
+    """PID yaşam döngüsü: reap edilmiş süreç grubuna asla sinyal gönderilmez."""
+
+    def spy(self):
+        calls, violations = [], []
+        real = boundedproc._signal_group
+
+        def checked(pid):
+            # WNOWAIT ile sorgu: süreç hâlâ reap edilmemiş çocuğumuz olmalı
+            try:
+                os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            except ChildProcessError:
+                violations.append(pid)
+            calls.append(pid)
+            real(pid)
+
+        return calls, violations, mock.patch.object(boundedproc, "_signal_group", checked)
+
+    def run_case(self, code, **kwargs):
+        try:
+            run_bounded(python(code), **kwargs)
+        except (subprocess.TimeoutExpired, OutputLimitExceeded):
+            pass
+
+    def test_no_signal_after_reap(self):
+        cases = {
+            "normal": ("print('ok')", {"timeout": 10, "max_bytes": 1024}),
+            "nonzero": ("raise SystemExit(3)", {"timeout": 10, "max_bytes": 1024}),
+            "timeout": ("import time; time.sleep(30)", {"timeout": 0.5, "max_bytes": 1024}),
+            "overflow": ("import sys\nwhile True: sys.stdout.write('x'*65536)", {"timeout": 10, "max_bytes": 100000}),
+            "stdin": ("import time; time.sleep(30)", {"timeout": 0.5, "max_bytes": 1024, "input": b"x" * (4 * 1024 * 1024)}),
+        }
+        for name, (code, kwargs) in cases.items():
+            calls, violations, patcher = self.spy()
+            with self.subTest(case=name), patcher:
+                self.run_case(code, **kwargs)
+                self.assertGreaterEqual(len(calls), 1)
+                self.assertEqual(violations, [])
+
+    def test_concurrent_overflow_and_exit(self):
+        # Her iki akış aynı anda taşar ve süreç hemen çıkar: reader callback'leri ile ana thread
+        # aynı anda temizlik yapmaya çalışır; reap sonrası sinyal ve beklenmeyen hata olmamalı
+        code = "import os; os.write(1, b'x'*300000); os.write(2, b'y'*300000)"
+        for _ in range(25):
+            calls, violations, patcher = self.spy()
+            with patcher:
+                try:
+                    run_bounded(python(code), timeout=10, max_bytes=100000)
+                except OutputLimitExceeded:
+                    pass
+            self.assertEqual(violations, [])
+
+    def test_exception_path_reaps_child(self):
+        started = []
+        real_popen = subprocess.Popen
+
+        def tracking(*args, **kwargs):
+            proc = real_popen(*args, **kwargs)
+            started.append(proc)
+            return proc
+
+        with mock.patch.object(boundedproc.subprocess, "Popen", tracking), \
+             mock.patch.object(boundedproc, "_wait_exit_without_reaping", side_effect=RuntimeError("interrupted")):
+            with self.assertRaises(RuntimeError):
+                run_bounded(python("import time; time.sleep(30)"), timeout=10, max_bytes=1024)
+        proc = started[0]
+        self.assertIsNotNone(proc.returncode)
+        # Süreç zaten reap edildi: çocuk olarak artık bulunmamalı (zombie yok)
+        with self.assertRaises(ChildProcessError):
+            os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG)
+
+    def test_child_reaped_exactly_once(self):
+        waits = []
+        real_wait = subprocess.Popen.wait
+
+        def counting(self, *args, **kwargs):
+            waits.append(self.pid)
+            return real_wait(self, *args, **kwargs)
+
+        with mock.patch.object(subprocess.Popen, "wait", counting):
+            run_bounded(python("print('x')"), timeout=10, max_bytes=1024)
+            try:
+                run_bounded(python("import time; time.sleep(30)"), timeout=0.5, max_bytes=1024)
+            except subprocess.TimeoutExpired:
+                pass
+        self.assertEqual(len(waits), 2)
+
+    def test_non_finite_timeouts_rejected(self):
+        for value in (float("nan"), float("inf"), float("-inf"), -1, 0):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                run_bounded(python("pass"), timeout=value, max_bytes=1024)
+
+
 class EnvironmentTests(unittest.TestCase):
     def test_minimal_env_excludes_secrets(self):
         with mock.patch.dict(os.environ, {"QA_BROKER_URL": "redis://:pw@x/0", "POSTGRES_PASSWORD": "pw", "DJANGO_SECRET_KEY": "k", "PATH": "/usr/bin"}):

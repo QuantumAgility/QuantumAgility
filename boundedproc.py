@@ -12,6 +12,7 @@ Garantiler:
 Sınırlama: setsid() ile kendi oturumunu açan bir torun süreç gruptan çıkar ve killpg ile
 sonlandırılamaz. Bunu engellemek için cgroup tabanlı izolasyon gerekir (container sınırı).
 """
+import math
 import os
 import signal
 import subprocess
@@ -50,14 +51,39 @@ def diagnostic_text(data):
         return data.decode("utf-8", "replace"), False
 
 
-def _kill_group(process):
+class _Child:
+    """Alt sürecin yaşam döngüsü: grup kill ve reap tek kilit altında, reap'ten sonra kill yok.
+
+    Süreç reap edilene kadar PID ve süreç grubu kimliği bize aittir (zombie de olsa yeniden
+    kullanılamaz). Reap edildikten sonra killpg aynı numarayı almış ilgisiz bir gruba
+    ulaşabileceğinden, reap sonrası hiçbir sinyal gönderilmez.
+    """
+
+    def __init__(self, process):
+        self.process = process
+        self.lock = threading.Lock()
+        self.reaped = False
+
+    def kill_group(self):
+        # Reader thread'lerinden de çağrılabilir; reap sonrasında etkisizdir
+        with self.lock:
+            if not self.reaped:
+                _signal_group(self.process.pid)
+
+    def reap(self):
+        """Grubu sonlandırır ve süreci bir kez reap eder; çıkış kodunu döndürür."""
+        with self.lock:
+            if not self.reaped:
+                _signal_group(self.process.pid)
+                self.process.wait()
+                self.reaped = True
+            return self.process.returncode
+
+
+def _signal_group(pid):
     try:
-        os.killpg(process.pid, signal.SIGKILL)
+        os.killpg(pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
-        pass
-    try:
-        process.kill()
-    except ProcessLookupError:
         pass
 
 
@@ -132,48 +158,47 @@ def run_bounded(args, *, timeout, max_bytes, input=None, env=None, cwd=None):
     """
     if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
         raise ValueError("max_bytes must be a positive integer")
-    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
-        raise ValueError("timeout must be a positive number")
+    # NaN ve sonsuz değerler deadline hesabını bozar; yalnızca sonlu pozitif sayılar kabul edilir
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be a finite positive number")
     deadline = time.monotonic() + timeout
     process = subprocess.Popen(args, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=cwd,
                                start_new_session=True)
-    overflowed = threading.Event()
-
-    def stop():
-        overflowed.set()
-        _kill_group(process)
-
-    readers = [_Reader(process.stdout, max_bytes, stop), _Reader(process.stderr, max_bytes, stop)]
+    child = _Child(process)
+    readers = [_Reader(process.stdout, max_bytes, child.kill_group), _Reader(process.stderr, max_bytes, child.kill_group)]
     writer = None
+    threads = []
+    remaining = lambda: max(0.0, deadline - time.monotonic())
     try:
         for reader in readers:
             reader.start()
+            threads.append(reader)
         if input is not None:
             data = input.encode("utf-8") if isinstance(input, str) else bytes(input)
             writer = _Writer(process.stdin, data)
             writer.start()
-        remaining = lambda: max(0.0, deadline - time.monotonic())
-        # Süreç reap edilmeden (WNOWAIT) bitişi beklenir; grup PID'i hâlâ bize ait iken sonlandırılır.
-        # Böylece killpg, PID yeniden kullanımı nedeniyle ilgisiz bir gruba ulaşamaz.
-        if not _wait_exit_without_reaping(process.pid, deadline):
-            _kill_group(process)
-            process.wait()
+            threads.append(writer)
+        # Süreç reap edilmeden (WNOWAIT) bitişi beklenir; grup hâlâ bize aitken sonlandırılır
+        exited = _wait_exit_without_reaping(process.pid, deadline)
+        # Normal bitişte de grup sonlandırılır: aynı gruptaki artık torunlar boruyu açık tutamaz
+        returncode = child.reap()
+        if not exited:
             raise subprocess.TimeoutExpired(args, timeout)
-        # Ana süreç bitti; aynı gruptaki artık torunlar boruyu açık tutmasın diye grup sonlandırılır
-        _kill_group(process)
-        returncode = process.wait()
-        for thread in ([writer] if writer else []) + readers:
+        for thread in threads:
             thread.join(remaining())
             if thread.is_alive():
-                _kill_group(process)
+                # Grup zaten sonlandırıldı; boruyu tutan süreç gruptan kaçmış olabilir (setsid)
                 raise subprocess.TimeoutExpired(args, timeout)
     except BaseException:
-        _kill_group(process)
+        # Her hata yolunda süreç öldürülür ve reap edilir (zombie bırakılmaz)
+        child.reap()
+        for thread in threads:
+            thread.join(1.0)
         raise
     if any(r.overflow for r in readers):
         raise OutputLimitExceeded(f"subprocess output exceeded {max_bytes} bytes")
-    errors = [t.error for t in readers + ([writer] if writer else []) if t.error is not None]
+    errors = [t.error for t in threads if t.error is not None]
     if errors:
         raise ReaderError("subprocess I/O failed") from errors[0]
     return subprocess.CompletedProcess(args, returncode, b"".join(readers[0].chunks), b"".join(readers[1].chunks))

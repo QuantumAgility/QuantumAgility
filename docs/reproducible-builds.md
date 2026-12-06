@@ -42,6 +42,43 @@ pinned APT package versions, SHA-256 of `requirements.lock` and the locked
 package list. It describes inputs; it does not identify the resulting image
 digest (that is only known after the build).
 
+## Release builds and provenance
+
+* Release images are built with `tools/release_build.sh <ref> <tag>`: the build
+  context is `git archive <commit>` (tracked files only; untracked, ignored or
+  locally modified files, `.env*`, reports, keys and `deploy/network-policy.json`
+  cannot enter), the build uses `--no-cache`, and the script fails unless the
+  manifest's `source_commit` equals the commit and its `source_tree_sha256`
+  equals the digest of the archive (`tools/source_digest.py`). A tracked file
+  excluded by `.dockerignore` or a changed file therefore fails the release.
+* `pip check` runs in the build and again in the runtime content check.
+* The build manifest is **not a cryptographic provenance attestation**: it is
+  unsigned and states `provenance.attestation: "none"`. Anyone able to rebuild or
+  modify the image can change it. Signed provenance (in-toto/SLSA) is deferred.
+
+### Build cache
+
+BuildKit keeps intermediate layers, including the `source` stage that holds the
+whole build context. Development builds from a working tree may therefore leave
+untracked-but-not-ignored files in the host's build cache. Mitigations: release
+builds use a clean archive and `--no-cache`; `.dockerignore` excludes secrets and
+local data; the cache lives only on the build host. The build host is shared with
+other projects, so cache pruning must be targeted
+(`docker builder prune --filter until=<duration>`) and agreed, not automatic.
+
+## Runtime filesystem
+
+* `/app` (source, bytecode, static files, `BUILD-MANIFEST.json`), `/opt/qa` and
+  `/usr/local/bin/go-probe` are root-owned and not writable by the application
+  user (UID 65534); verified by `tools/check_runtime_image.sh`.
+* Static files are collected at build time (`/app/staticfiles/.prebuilt`).
+* The only writable path needed at runtime is `/tmp`. Web (gunicorn and static
+  files), migrations, lab pipeline, key lifecycle drill and the Celery worker were
+  run with `--read-only --tmpfs /tmp:rw,noexec,nosuid,nodev` in an isolated
+  environment (`tools/check_readonly_runtime.sh`, `tools/ci_celery_e2e.sh`).
+  Enabling `read_only` in production compose is left for the v0.18.2 deployment
+  change.
+
 ## Build reproducibility vs byte-for-byte reproducibility
 
 * **Build reproducibility (input level)**: the same source commit resolves to the
@@ -49,7 +86,8 @@ digest (that is only known after the build).
   the pinned Debian versions remain downloadable (see below).
 * **File-tree reproducibility (measured)**: two `--no-cache` builds of the
   runtime target from the same commit on the same host produced identical
-  SHA-256 for all 8 814 files under `/app`, `/opt/qa` and `/usr/local/bin/go-probe`,
+  SHA-256 for every file under `/app`, `/opt/qa` and `/usr/local/bin/go-probe`
+  (8 814 files at 0.18.1-rc0; re-measured for RC1 in the release notes),
   and the same installed Debian package set. This required removing
   timestamp-based `.pyc` files and generating `unchecked-hash` bytecode.
 * **Byte-for-byte image reproducibility: not achieved.** The two builds had

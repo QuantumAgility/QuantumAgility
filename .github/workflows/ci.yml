@@ -20,6 +20,8 @@ jobs:
           docker build --target runtime --build-arg SOURCE_COMMIT=${{ github.sha }} -t qa-runtime:${{ github.run_id }} .
       - name: Runtime image content check
         run: tools/check_runtime_image.sh qa-runtime:${{ github.run_id }}
+      - name: Read-only root filesystem check
+        run: tools/check_readonly_runtime.sh qa-runtime:${{ github.run_id }} postgres:16@sha256:33f923b05f64ca54ac4401c01126a6b92afe839a0aa0a52bc5aeb5cc958e5f20
       - name: Test key usage check
         run: docker run --rm --network none qa-ci:${{ github.run_id }} python tools/check_test_key_usage.py
       - name: Unit tests

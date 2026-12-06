@@ -23,15 +23,18 @@ COPY requirements.lock /opt/qa-build/requirements.lock
 # Bütün Python bağımlılıkları (transitif dahil) hash ile doğrulanır. Zaman damgalı bytecode silinir ve
 # kaynak hash'ine dayalı (unchecked-hash) deterministik bytecode üretilir (bkz. docs/reproducible-builds.md)
 RUN python3 -m venv /opt/qa && /opt/qa/bin/pip install --no-cache-dir --no-compile --require-hashes --no-deps -r /opt/qa-build/requirements.lock \
+    && /opt/qa/bin/pip check \
     && find /opt/qa -name __pycache__ -prune -exec rm -rf {} + \
     && /opt/qa/bin/python -m compileall -q -j 1 --invalidation-mode unchecked-hash /opt/qa/lib
 ENV PATH="/opt/qa/bin:$PATH" PYTHONUNBUFFERED=1
 COPY --from=go_build /go-probe /usr/local/bin/go-probe
 COPY --from=go_build /go-version /opt/qa-build/go-version
 
-# Kaynak ayrıştırma: runtime yalnızca açık allowlist'teki dosyaları alır
-FROM ${DEBIAN_IMAGE} AS source
+# Kaynak ayrıştırma: runtime yalnızca açık allowlist'teki dosyaları alır. Build context'in özeti
+# (source_tree_sha256) manifest'e yazılır; release script'i bunu git archive özeti ile karşılaştırır.
+FROM base AS source
 COPY . /src
+RUN python3 /src/tools/source_digest.py /src > /source-digest
 RUN set -eu; mkdir -p /runtime/scans; cd /src; \
     cp -a manage.py assessment.py boundedproc.py cross_validation.py evidence_bundle.py evidence_errors.py \
           fire_drill.py key_lifecycle.py key_lifecycle_drill.py lab_pipeline.py netpolicy.py pq_signing.py \
@@ -46,6 +49,7 @@ ARG SOURCE_COMMIT=unknown
 ARG GO_IMAGE
 ARG DEBIAN_IMAGE
 COPY tools/build_manifest.py /opt/qa-build/build_manifest.py
+COPY --from=source /source-digest /opt/qa-build/source-digest
 RUN SOURCE_COMMIT="$SOURCE_COMMIT" GO_IMAGE="$GO_IMAGE" DEBIAN_IMAGE="$DEBIAN_IMAGE" \
       python3 /opt/qa-build/build_manifest.py runtime /opt/qa-build/requirements.lock /opt/qa-build/go-version /opt/qa-build/runtime.json && \
     SOURCE_COMMIT="$SOURCE_COMMIT" GO_IMAGE="$GO_IMAGE" DEBIAN_IMAGE="$DEBIAN_IMAGE" \
@@ -58,7 +62,14 @@ RUN mkdir -p /app/staticfiles && chown -R 65534:65534 /app/staticfiles
 USER 65534:65534
 
 FROM base AS runtime
-COPY --from=source --chown=65534:65534 /runtime /app
+# Kaynak kod ve manifest root'a aittir; uygulama kullanıcısı (65534) bunları değiştiremez
+COPY --from=source /runtime /app
 COPY --from=manifest /opt/qa-build/runtime.json /app/BUILD-MANIFEST.json
-RUN mkdir -p /app/staticfiles && chown -R 65534:65534 /app/staticfiles
+# Statik dosyalar build sırasında toplanır ve uygulama kodu için deterministik bytecode üretilir;
+# böylece çalışma anında /app altında yazılabilir bir yol gerekmez (yazılabilir tek yol: /tmp)
+RUN DJANGO_SECRET_KEY=build-only POSTGRES_PASSWORD=build-only QA_BROKER_URL=memory:// \
+      python manage.py collectstatic --noinput -v 0 \
+    && touch /app/staticfiles/.prebuilt \
+    && python -m compileall -q -j 1 --invalidation-mode unchecked-hash /app \
+    && chown -R root:root /app && chmod -R u=rwX,go=rX /app
 USER 65534:65534

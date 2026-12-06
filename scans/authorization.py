@@ -73,12 +73,14 @@ class Authorization(models.Model):
         if not self.reference.strip(): return False,"authorization reference missing"
         if self.mode!=mode: return False,"mode mismatch"
         if mode in ('tls','ssh') and self.asset.scope=='remote':
-            if not settings.QA_ACTIVE_SCANNER: return False,"active scanner disabled"
+            # Kalıcı ve eylem gerektiren nedenler (eski/bozuk snapshot) geçici durumdan (scanner kapalı)
+            # önce raporlanır; aksi halde review_authorizations migration'ın kaydettiği nedeni ezer
             snap=self.target_snapshot
             if not isinstance(snap,dict) or not snap: return False,"missing or malformed target snapshot"
             if snap.get('snapshot_schema')!=TARGET_SCHEMA: return False,"legacy target snapshot (pre-0.18.1); create a new authorization"
             shape=snapshot_shape_error(snap)
             if shape: return False,f"malformed target snapshot: {shape}"
+            if not settings.QA_ACTIVE_SCANNER: return False,"active scanner disabled"
             from .targets import target_config
             from django.core.exceptions import ValidationError
             try:

@@ -299,6 +299,16 @@ class NetworkAuthorizationRefinementTests(PolicyFixtures):
                 with self.assertRaises(ValueError):
                     auth.approve_private(self.superuser,'x',timezone.now()+timedelta(minutes=30))
 
+    def test_legacy_reason_reported_before_disabled_scanner(self):
+        # Scanner kapalıyken de eski snapshot nedeni korunur (review_authorizations migration nedenini ezmez)
+        auth=self.authorize(self.asset(GLOBAL_IP))
+        Authorization.objects.filter(pk=auth.pk).update(target_snapshot={'ip':GLOBAL_IP,'port':443,'protocol':'tls','server_name':'','ssh_host_key':''})
+        auth.refresh_from_db()
+        with override_settings(QA_ACTIVE_SCANNER=False):
+            self.assertIn('legacy target snapshot',auth.review()[1])
+            current=self.authorize(self.asset(GLOBAL_IP,name='current'))
+            self.assertEqual(current.review(),(False,'active scanner disabled'))
+
     def test_policy_digest_recorded_in_job_and_evidence(self):
         from netpolicy import load_policy
         expected=load_policy(TEST_POLICY_PATH).sha256
