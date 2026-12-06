@@ -799,19 +799,21 @@ SHORT = [r for r in MATRIX if r[0] in ("A_auth_global", "C_unauth_global", "E_pr
 
 def disruption(tid, title, action, expect_netns_new=False):
     pid0 = probe_pid()
+    ns0 = netns_of(pid0)
     clear_approvals()
     before = {"digests": digests(pid0), "matrix": matrix(pid0, SHORT), "other": other_matrix()}
     info = action()
     time.sleep(8)
     pid = probe_pid()
     s0 = snap(pid)
-    after = {"digests": digests(pid), "matrix": matrix(pid, SHORT), "other": other_matrix()}
+    after = {"digests": digests(pid), "matrix": matrix(pid, SHORT)}
     s1 = snap(pid)
+    after["other"] = other_matrix()
     st = status()
     fresh = st and st["host_table"] and st["netns_table"] and time.time() - st["checked_at"] <= 30
     ok = before["digests"] == after["digests"] and not any(after["matrix"].values()) and before["other"] == after["other"] and fresh
     record(tid, title, "table digests unchanged, probe matrix fully blocked, other-project matrix identical, helper status fresh",
-           {"before": before, "after": after, "action": info, "status": st, "netns_changed": netns_of(pid) != netns_of(pid0) if pid != pid0 else False},
+           {"before": before, "after": after, "action": info, "status": st, "netns_changed": netns_of(pid) != ns0},
            ok, counters=delta(s0, s1))
 
 
