@@ -500,7 +500,8 @@ def lab_compose():
         s["volumes"] = fix_volumes(s.get("volumes", []))
         out["services"][name] = s
     w = dict(svc["scanner"])
-    for k in ("build", "profiles", "command", "environment", "depends_on"):
+    # Synthetic sleeping worker has no broker connection or credentials.
+    for k in ("build", "profiles", "command", "environment", "depends_on", "secrets"):
         w.pop(k, None)
     # Test image'ında /app 0600 nobody'dir; production runtime image'ı gibi root:root go=rX kaynak salt-okunur bağlanır
     w.update(image=f"qa-lab/test:{TAG}", entrypoint=["sleep", "infinity"],
