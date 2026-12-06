@@ -1,3 +1,27 @@
+x-app-env: &app-env
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?required}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+  QA_DB_HOST: db
+  QA_DB_PORT: "5432"
+  QA_CONTAINER_MODE: "1"
+  # Remote TLS/SSH tarama kabulü varsayılan olarak kapalıdır (0.18.1). Açmak için v0.18.2 ağ
+  # uygulaması, politika dosyası ve ayrı onay gerekir; .env.selfhost bu değeri içermemelidir.
+  QA_ACTIVE_SCANNER: "0"
+  QA_EXTRA_HOSTS: ${QA_EXTRA_HOSTS:-}
+# Broker kimlikleri ortamda değil secret dosyalarındadır (/run/secrets/*). Her servis yalnızca kendi
+# broker kimliğini alır: web iki üretici, lab worker lab tüketicisi, scanner-worker scanner tüketicisi;
+# init, probe ve probe-net hiçbir broker kimliği almaz. docs/celery-redis-security.md
+x-redis: &redis
+  image: redis:7-alpine@sha256:efc27681bf81e6ed55cb581718b7818c6c04c39b1f9aa40854edd3ea2241b6ed
+  command: ["redis-server","/usr/local/etc/redis/redis.conf"]
+  networks: [backend]
+  # Kimlik bilgisi gerektirmez: `default` kapalı olduğu için yanıt NOAUTH olmalıdır (PONG ise yapılandırma hatalı)
+  healthcheck:
+    test: ["CMD-SHELL","redis-cli ping 2>&1 | grep -q NOAUTH"]
+    interval: 5s
+    timeout: 3s
+    retries: 20
+  restart: unless-stopped
 x-app: &app
   build:
     context: .
@@ -5,17 +29,7 @@ x-app: &app
     args:
       SOURCE_COMMIT: ${QA_SOURCE_COMMIT:-unknown}
   image: quantumagility:selfhost
-  environment:
-    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?required}
-    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
-    QA_DB_HOST: db
-    QA_DB_PORT: "5432"
-    QA_BROKER_URL: redis://:${QA_REDIS_PASSWORD:?required}@redis:6379/0
-    QA_CONTAINER_MODE: "1"
-    # Remote TLS/SSH tarama kabulü varsayılan olarak kapalıdır (0.18.1). Açmak için v0.18.2 ağ
-    # uygulaması, politika dosyası ve ayrı onay gerekir; .env.selfhost bu değeri içermemelidir.
-    QA_ACTIVE_SCANNER: "0"
-    QA_EXTRA_HOSTS: ${QA_EXTRA_HOSTS:-}
+  environment: *app-env
   networks: [backend]
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -35,19 +49,35 @@ services:
       retries: 20
     restart: unless-stopped
   redis:
-    image: redis:7-alpine@sha256:efc27681bf81e6ed55cb581718b7818c6c04c39b1f9aa40854edd3ea2241b6ed
-    command: ["redis-server","--requirepass","${QA_REDIS_PASSWORD:?required}","--appendonly","yes"]
-    volumes: [redis:/data]
-    networks: [backend]
-    restart: unless-stopped
+    # Lab broker: yalnızca `celery` kuyruğu (qa-web üretici, qa-lab-worker tüketici)
+    <<: *redis
+    volumes: ["redis:/data", "./deploy/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro"]
+    secrets: [{source: redis-lab-acl, target: redis.acl}]
+  redis-scanner:
+    # Remote tarama broker'ı: yalnızca `scanner` kuyruğu (qa-web üretici, qa-scanner-worker tüketici)
+    <<: *redis
+    profiles: ["remote-scanner"]
+    volumes: ["redis-scanner:/data", "./deploy/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro"]
+    secrets: [{source: redis-scanner-acl, target: redis.acl}]
   init:
     <<: *app
+    # migrate/register_methods görev yayınlamaz: broker kimliği verilmez
+    environment:
+      <<: *app-env
+      QA_BROKER_DISABLED: "1"
     command: ["sh","-ec","python manage.py migrate && python manage.py register_methods"]
     depends_on:
       db:
         condition: service_healthy
   web:
     <<: *app
+    environment:
+      <<: *app-env
+      QA_BROKER_URL_FILE: /run/secrets/broker-url
+      QA_SCANNER_BROKER_URL_FILE: /run/secrets/scanner-broker-url
+    secrets:
+      - {source: broker-lab-web, target: broker-url}
+      - {source: broker-scanner-web, target: scanner-broker-url}
     volumes: ["./assurance-local:/app/reports:ro"]
     # 0.18.1+ image'larında statik dosyalar build sırasında toplanır (.prebuilt) ve /app yazılamaz;
     # eski image (rollback) için collectstatic çalışma anında yapılır
@@ -60,12 +90,17 @@ services:
     restart: unless-stopped
   worker:
     <<: *app
-    command: ["celery","-A","quantumweb","worker","--concurrency=1","--loglevel=INFO","-Q","celery"]
+    environment:
+      <<: *app-env
+      QA_BROKER_URL_FILE: /run/secrets/broker-url
+    secrets: [{source: broker-lab-worker, target: broker-url}]
+    # mingle/gossip/heartbeat pub/sub kullanır; ACL kanal izni vermez ve uygulama bunlara ihtiyaç duymaz
+    command: ["celery","-A","quantumweb","worker","--concurrency=1","--loglevel=INFO","-Q","celery","--without-mingle","--without-gossip","--without-heartbeat"]
     depends_on:
       init:
         condition: service_completed_successfully
       redis:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
   # --- Remote tarama (v0.18.2): yalnızca `--profile remote-scanner` ile ve kernel katmanları hazırken.
   # QA_ACTIVE_SCANNER burada da "0" olarak sabittir: profil açılsa bile remote kabul kapalı kalır (çift kilit).
@@ -83,7 +118,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
       QA_DB_HOST: db
       QA_DB_PORT: "5432"
-      QA_BROKER_URL: redis://:${QA_REDIS_PASSWORD:?required}@redis:6379/0
+      QA_BROKER_URL_FILE: /run/secrets/broker-url
       QA_CONTAINER_MODE: "1"
       QA_ACTIVE_SCANNER: "0"
       QA_SCANNER_WORKER: "1"
@@ -105,14 +140,16 @@ services:
         target: /etc/qa/network-policy.json
         read_only: true
         bind: {create_host_path: false}
-    command: ["celery","-A","quantumweb","worker","--concurrency=1","--loglevel=INFO","-Q","scanner"]
+    # Yalnızca scanner broker'ının tüketici kimliği; lab broker'ına kimliği yoktur
+    secrets: [{source: broker-scanner-worker, target: broker-url}]
+    command: ["celery","-A","quantumweb","worker","--concurrency=1","--loglevel=INFO","-Q","scanner","--without-mingle","--without-gossip","--without-heartbeat"]
     pids_limit: 64
     mem_limit: 512m
     depends_on:
       init:
         condition: service_completed_successfully
-      redis:
-        condition: service_started
+      redis-scanner:
+        condition: service_healthy
       probe:
         condition: service_healthy
     restart: unless-stopped
@@ -204,6 +241,15 @@ networks:
 volumes:
   postgres: {}
   redis: {}
+  redis-scanner: {}
   probe_socket: {}
   probe_state: {}
   probe_netns_ready: {}
+# tools/redis_secrets.py üretir (setup-selfhost.sh); dizin git'e ve build context'e girmez
+secrets:
+  redis-lab-acl: {file: ./secrets/redis-lab.acl}
+  redis-scanner-acl: {file: ./secrets/redis-scanner.acl}
+  broker-lab-web: {file: ./secrets/broker-lab-web.url}
+  broker-lab-worker: {file: ./secrets/broker-lab-worker.url}
+  broker-scanner-web: {file: ./secrets/broker-scanner-web.url}
+  broker-scanner-worker: {file: ./secrets/broker-scanner-worker.url}

@@ -21,7 +21,11 @@ DEFAULT_AUTO_FIELD="django.db.models.BigAutoField"
 LOGIN_URL="/admin/login/"
 REST_FRAMEWORK={"DEFAULT_PERMISSION_CLASSES":["rest_framework.permissions.IsAdminUser"],"DEFAULT_AUTHENTICATION_CLASSES":["rest_framework.authentication.SessionAuthentication"]}
 
-CELERY_BROKER_URL=os.environ["QA_BROKER_URL"]
+from quantumweb.brokerconf import lab_broker, read_url
+# Broker URL'leri secret dosyalarından okunur (QA_BROKER_URL_FILE); docs/celery-redis-security.md
+CELERY_BROKER_URL=lab_broker()
+# Yalnızca web'de: remote işlerin üreticisi (ayrı redis-scanner örneği). Tanımsızsa remote iş kuyruğa alınamaz.
+QA_SCANNER_BROKER_URL=read_url("QA_SCANNER_BROKER_URL")
 CELERY_TASK_IGNORE_RESULT=True
 CELERY_WORKER_PREFETCH_MULTIPLIER=1
 CELERY_TASK_TIME_LIMIT=180

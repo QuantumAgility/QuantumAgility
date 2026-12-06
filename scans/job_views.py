@@ -5,6 +5,7 @@ from django.http import HttpResponseBadRequest
 from django.db import transaction
 from .models import Job,Authorization
 from .tasks import execute_job
+from .brokers import publish_remote
 from .authorization import LAB_MODES
 from django.conf import settings
 from netpolicy import NetworkPolicyError, load_policy
@@ -34,7 +35,8 @@ def launch(request):
         job=Job.objects.create(mode=mode,authorization=auth,requested_by=request.user,authorization_snapshot=auth.snapshot(policy=policy))
     try:
         if auth.asset.scope=='remote':
-            execute_job.apply_async(args=[job.pk],queue='scanner')
+            # Remote işler ayrı broker'a (redis-scanner) ve yalnızca scanner kuyruğuna gider
+            publish_remote(job.pk)
         else:
             execute_job.delay(job.pk)
     except Exception:

@@ -13,7 +13,7 @@ import sys
 
 REQUIRED_SERVICES = ("init", "web", "worker")
 # Remote tarama bileşenleri (v0.18.2): varsayılan yapılandırmada hiçbiri bulunmamalıdır
-REMOTE_SERVICES = ("scanner", "probe", "probe-net")
+REMOTE_SERVICES = ("scanner", "probe", "probe-net", "redis-scanner")
 
 
 def _environment(service):

@@ -152,19 +152,49 @@ class QueueSeparationTests(TestCase):
         device=TOTPDevice.objects.create(user=self.superuser,name="t",confirmed=True)
         self.client.force_login(self.superuser); session=self.client.session; session[DEVICE_ID_SESSION_KEY]=device.persistent_id; session.save()
 
+    @patch("scans.job_views.publish_remote")
     @patch("scans.job_views.execute_job")
-    def test_routing(self,task):
+    def test_routing(self,task,remote):
+        # Remote iş yalnızca scanner broker üreticisine; lab işi yalnızca varsayılan (lab) broker'a
         self.assertEqual(self.client.post("/jobs/launch/",{"mode":"tls","authorization":self.remote.pk}).status_code,302)
         job=Job.objects.get()
-        task.apply_async.assert_called_once_with(args=[job.pk],queue="scanner")
-        task.delay.assert_not_called()
-        self.assertIsInstance(task.apply_async.call_args.kwargs["args"][0],int)
-        Job.objects.update(status="completed"); task.reset_mock()
+        remote.assert_called_once_with(job.pk)
+        self.assertIsInstance(remote.call_args.args[0],int)
+        task.delay.assert_not_called(); task.apply_async.assert_not_called()
+        Job.objects.update(status="completed"); task.reset_mock(); remote.reset_mock()
         with override_settings(QA_CONTAINER_MODE=True):
             self.assertEqual(self.client.post("/jobs/launch/",{"mode":"drill","authorization":self.lab.pk}).status_code,302)
         lab_job=Job.objects.get(mode="drill")
         task.delay.assert_called_once_with(lab_job.pk)
-        task.apply_async.assert_not_called()
+        task.apply_async.assert_not_called(); remote.assert_not_called()
+
+    def test_remote_job_fails_closed_without_scanner_broker(self):
+        with override_settings(QA_SCANNER_BROKER_URL=None), patch("scans.job_views.execute_job") as task:
+            self.client.post("/jobs/launch/",{"mode":"tls","authorization":self.remote.pk})
+        job=Job.objects.get()
+        self.assertEqual((job.status,job.error),("failed","Queue unavailable"))
+        task.delay.assert_not_called(); task.apply_async.assert_not_called()
+
+    def test_scanner_producer_uses_only_the_scanner_broker(self):
+        import scans.brokers as brokers
+        brokers._app=None
+        with override_settings(QA_SCANNER_BROKER_URL="memory://scanner"):
+            with patch("celery.app.base.Celery.send_task") as send:
+                brokers.publish_remote(7)
+            self.assertEqual(brokers.scanner_app().conf.broker_url,"memory://scanner")
+            self.assertEqual(brokers.scanner_app().conf.accept_content,["json"])
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args,("scans.tasks.execute_job",))
+        self.assertEqual((send.call_args.kwargs["args"],send.call_args.kwargs["queue"]),([7],"scanner"))
+        # Scanner üreticisi "current app" olmamalı: lab işleri varsayılan (lab) broker'da kalır
+        from celery import current_app
+        self.assertEqual(current_app.main,"quantumweb")
+        self.assertEqual(execute_job.app.conf.broker_url,settings.CELERY_BROKER_URL)
+        self.assertNotEqual(execute_job.app.conf.broker_url,"memory://scanner")
+        for bad in ("7",True,0,-1,7.0):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                brokers.publish_remote(bad)
+        brokers._app=None
 
     @override_settings(QA_SCANNER_WORKER=False)
     def test_lab_worker_refuses_remote_jobs(self):

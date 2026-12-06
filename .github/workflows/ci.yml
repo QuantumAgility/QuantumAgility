@@ -37,6 +37,8 @@ jobs:
           tools/probe_integration.sh qa-ci:${{ github.run_id }} qa-probe:${{ github.run_id }} qa-ci-ssh:${{ github.run_id }}
       - name: Celery and Redis security integration
         run: tools/ci_celery_e2e.sh qa-runtime:${{ github.run_id }} redis:7-alpine@sha256:efc27681bf81e6ed55cb581718b7818c6c04c39b1f9aa40854edd3ea2241b6ed
+      - name: Broker ACL isolation integration
+        run: tools/ci_broker_isolation.sh qa-runtime:${{ github.run_id }} redis:7-alpine@sha256:efc27681bf81e6ed55cb581718b7818c6c04c39b1f9aa40854edd3ea2241b6ed postgres:16@sha256:33f923b05f64ca54ac4401c01126a6b92afe839a0aa0a52bc5aeb5cc958e5f20
       - name: PostgreSQL integration tests
         run: |
           set -eu

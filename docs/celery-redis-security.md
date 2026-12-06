@@ -1,8 +1,7 @@
 # Celery and Redis security
 
 Status: serializer, argument, claim, environment and output-limit controls are
-implemented (0.18.1). Redis ACLs and credential separation are a **design** for
-v0.18.2. No deployment-specific values are recorded here.
+implemented (0.18.1). Redis ACLs and credential separation are implemented in v0.18.2 Commit 3 (lab validated, not deployed). No deployment-specific values are recorded here.
 
 ## Implemented (0.18.1)
 
@@ -21,7 +20,7 @@ Raw kombu content types (`application/data`, `application/text`) are accepted by
 kombu but never deserialized; they reach the task as bytes and fail the job ID
 type check.
 
-## Findings
+## Historical findings (v0.18.1)
 
 * The Redis password is passed as a `redis-server --requirepass` argument. It
   is visible in the container's command line (`docker inspect`, `/proc/1/cmdline`)
@@ -37,7 +36,7 @@ type check.
 * With the default early acknowledgement, a worker crash after claiming leaves
   the Job row `running`. Orphan reconciliation is planned for 0.18.3.
 
-## Redis credential separation (v0.18.2 design)
+## Redis credential separation (v0.18.2 implementation)
 
 Kombu's Redis transport shares bookkeeping keys between consumers (`unacked`,
 `unacked_index`, `unacked_mutex`, `_kombu.binding.*`). A consumer that can
@@ -45,7 +44,7 @@ restore unacknowledged messages can read messages of other queues in the same
 database, and Redis ACLs cannot restrict by database index. Key-pattern ACLs on a
 single Redis therefore do not isolate the lab and scanner queues.
 
-Recommended layout:
+Implemented self-host layout:
 
 | Instance | Queues | Users |
 |---|---|---|
@@ -56,10 +55,7 @@ Recommended layout:
   ACL file mounted read-only as a secret (`aclfile`), never on the command line.
 * Each container receives only the broker URL(s) it needs, from a secret file
   rather than an environment variable where the client supports it.
-* Command categories limited to what kombu needs (`+@list +@set +@hash
-  +@sortedset +@string +@pubsub +@connection +@transaction +@keyspace -@dangerous
-  -select -config -debug -module`); verify against the pinned kombu version
-  before enforcing.
+* Explicit per-command ACL allowlists, no pub/sub permissions; see `tools/redis_secrets.py`. Worker mingle, gossip and heartbeat are disabled.
 * With the probe split (see `network-enforcement.md`), the probe has no Redis or
   database credentials at all.
 
@@ -73,3 +69,11 @@ Recommended layout:
 * A manual end-to-end check against a disposable Redis and a real Celery worker
   confirmed that a pickle message is refused ("Refusing to deserialize untrusted
   content") and that a JSON message with a string job ID is dropped.
+
+## Commit 3 validation and operational limits
+
+- Generate secrets with `python3 tools/redis_secrets.py secrets` as the deployment operator. Directory mode 0700; files 0444 for container UID access. Existing partial or unsafe sets are rejected. Back up securely; do not copy into images or Git.
+- The self-host deployment uses file credentials; development and legacy CI may still use environment URLs. Host root/Docker administrators remain trusted. Redis traffic is not TLS encrypted on the internal backend.
+- Before upgrading, drain both queues and back up Redis and PostgreSQL. Do not assume queued legacy messages migrate to the separate scanner broker. Production scanner remains disabled.
+- Disposable integration: 143 broker checks, 62 probe checks, 301 unit passes (4 separate SSH fixture passes), 94 Django passes; read-only runtime and full lab passed. Real broker jobs were claimed and rejected without authorization; no authorized remote scan was performed in this test.
+- Commit 2 kernel tests were VM-only; saved-but-not-applied grant recovery, helper timeout and boot timing remain final integration checks. Early-ack orphan recovery remains v0.18.3.
