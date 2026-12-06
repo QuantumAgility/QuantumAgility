@@ -250,7 +250,7 @@ def delta(a, b):
             out[layer] = "table absent" if y is None else "table appeared"
             continue
         out[layer] = {k: y[k] - x.get(k, 0) for k in y if y[k] - x.get(k, 0)}
-    out["fx_arrivals"] = fx_arrivals(a["fx"])
+    out["fx_arrivals"] = fx_arrivals(a["fx"], b["fx"])
     return out
 
 
@@ -262,10 +262,11 @@ def fx_log_len():
         return 0
 
 
-def fx_arrivals(since):
+def fx_arrivals(since, until):
+    """Yalnızca iki anlık görüntü arasındaki fixture bağlantıları (delta sonradan hesaplansa da)."""
     try:
         with open("/run/qa-fx/conn.log") as f:
-            lines = f.readlines()[since:]
+            lines = f.readlines()[since:until]
     except FileNotFoundError:
         return []
     seen = {}
