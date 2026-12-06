@@ -497,7 +497,9 @@ def lab_compose():
     w = dict(svc["scanner"])
     for k in ("build", "profiles", "command", "environment", "depends_on"):
         w.pop(k, None)
-    w.update(image=f"qa-lab/test:{TAG}", entrypoint=["sleep", "infinity"], volumes=fix_volumes(w["volumes"]),
+    # Test image'ında /app 0600 nobody'dir; production runtime image'ı gibi root:root go=rX kaynak salt-okunur bağlanır
+    w.update(image=f"qa-lab/test:{TAG}", entrypoint=["sleep", "infinity"],
+             volumes=fix_volumes(w["volumes"]) + [{"type": "bind", "source": f"{LAB}/src", "target": "/app", "read_only": True}],
              depends_on={"probe": {"condition": "service_healthy"}})
     out["services"]["scanner"] = w
     out["services"]["backendfx"] = {
@@ -745,9 +747,9 @@ def t5():
     pid = probe_pid()
     clear_approvals()
     units("stop")
-    # Pozitif kontrol: yayınlanmış port VM'den ve başka projeden erişilebilir (DNAT yolu gerçekten var)
+    # Pozitif kontrol: yayınlanmış port VM'den ve docker0'daki bir container'dan (köprüler arası DNAT) erişilebilir
     pos_root = attempt(None, "192.168.77.1", 8080)["reached"]
-    pos_other = attempt(cpid(OTHER, "ocli"), "192.168.77.1", 8080)["reached"]
+    pos_other = attempt(json.loads(sh(["docker", "inspect", "qa-lab-d0"]).stdout)[0]["State"]["Pid"], "192.168.77.1", 8080)["reached"]
     s0 = snap(pid)
     plain = {"scan_gw_8080": attempt(pid, "10.250.12.1", 8080)["reached"], "host_8080": attempt(pid, "192.168.77.1", 8080)["reached"]}
     s1 = snap(pid)
@@ -765,7 +767,7 @@ def t5():
     record("T5", "DNAT to host-published port dropped",
            "published port reachable from VM/other project (positive control); from the probe blocked, also when the "
            "pair is force-inserted into both allow-sets (host layer: unexpected-DNAT / input drop)",
-           {"positive_root": pos_root, "positive_other_project": pos_other, "probe_plain": plain, "probe_forced_elements": forced},
+           {"positive_root": pos_root, "positive_docker0_container": pos_other, "probe_plain": plain, "probe_forced_elements": forced},
            ok, counters_plain=delta(s0, s1), counters_forced=d_forced)
     restore_layers()
     units("start")
