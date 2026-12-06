@@ -1,9 +1,16 @@
+# Credential-free probe image (v0.18.2 geliştirme). Django, broker istemcisi veya secret içermez.
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 RUN apt-get update && apt-get install -y --no-install-recommends python3=3.13.5-1 python3.13=3.13.5-2+deb13u5 libpython3.13-stdlib=3.13.5-2+deb13u5 python3-venv=3.13.5-1 python3-pip-whl=25.1.1+dfsg-1 openssl=3.5.10-1~deb13u1 libssl3t64=3.5.10-1~deb13u1 openssh-client=1:10.0p1-7+deb13u4 ca-certificates=20250419+deb13u1 && rm -rf /var/lib/apt/lists/*
 COPY requirements.probe.lock /tmp/requirements.lock
 RUN python3 -m venv /opt/qa && /opt/qa/bin/pip install --no-cache-dir --require-hashes --no-deps -r /tmp/requirements.lock && /opt/qa/bin/pip check && rm /tmp/requirements.lock
+# OpenSSH istemcisi çalışan UID için passwd kaydı ister ("No user exists for uid"); giriş kabuğu yok.
+RUN groupadd -g 65532 qa-probe-socket && useradd -u 65533 -g 65532 -d /tmp -M -s /usr/sbin/nologin qa-probe
+# Socket dizini: probe:socket-grubu 0750 (worker grubu ile okunur, diğerleri erişemez).
+# Replay dizini: yalnızca probe, 0700. İlk mount'ta named volume bu sahiplikleri devralır.
+RUN install -d -o 65533 -g 65532 -m 0750 /run/qa-probe && install -d -o 65533 -g 65532 -m 0700 /var/lib/qa-probe
 WORKDIR /app
 COPY probe_service.py probe_ipc.py scanner.py scanner_v01.py netpolicy.py strict_json.py sni.py sshkeys.py boundedproc.py /app/
+RUN chown -R root:root /app && chmod -R u=rwX,go=rX /app
 ENV PATH=/opt/qa/bin:$PATH PYTHONDONTWRITEBYTECODE=1 HOME=/tmp
-USER 65533:65534
+USER 65533:65532
 ENTRYPOINT ["python","/app/probe_service.py"]

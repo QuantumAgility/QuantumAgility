@@ -10,10 +10,20 @@ GROUPS = ("X25519MLKEM768","X448MLKEM1024","SecP256r1MLKEM768","SecP384r1MLKEM10
 # Uzak sunucu çıktıyı etkileyebilir (banner, sertifika zinciri); her komut için sınır
 MAX_COMMAND_OUTPUT=1024*1024
 
-def run(args, timeout=12, env=None):
+def remaining(deadline, timeout):
+    """Komut zaman aşımını ortak monotonic deadline ile sınırlar; deadline yoksa timeout aynen döner."""
+    if deadline is None:
+        return timeout
+    return min(timeout, deadline-time.monotonic())
+
+def run(args, timeout=12, env=None, deadline=None):
     start=time.monotonic()
+    budget=remaining(deadline,timeout)
+    if budget<=0:
+        # Ortak süre doldu: komut hiç başlatılmaz, evidence'ta açıkça işaretlenir
+        return {"exit":None,"output":"probe deadline exceeded","elapsed_ms":0.0}
     try:
-        p=run_bounded(args,input="",timeout=timeout,max_bytes=MAX_COMMAND_OUTPUT,env=env)
+        p=run_bounded(args,input="",timeout=budget,max_bytes=MAX_COMMAND_OUTPUT,env=env)
         # openssl/ssh çıktısı tanılama metnidir; geçersiz UTF-8 değiştirilir ve bu durum ayrıca işaretlenir
         text,valid=diagnostic_text(p.stdout+p.stderr)
         result={"exit":p.returncode,"output":text,"output_utf8_valid":valid}
@@ -30,8 +40,8 @@ def match(pattern, text):
     m=re.search(pattern,text,re.M)
     return m.group(1) if m else None
 
-def probe(args, group=None):
-    r=run(args+(["-groups",group] if group else []))
+def probe(args, group=None, deadline=None):
+    r=run(args+(["-groups",group] if group else []),deadline=deadline)
     out=r["output"]
     negotiated=match(r"Negotiated TLS1\.3 group: (\S+)",out) or match(r"(?:Server|Peer) Temp Key: (\w+)",out)
     established=r["exit"]==0 and "CONNECTION ESTABLISHED" in out and "TLSv1.3" in out
@@ -50,11 +60,11 @@ def tls_client_args(target,port,server_name=None,openssl="openssl"):
     name_args=["-servername",sni] if sni else ["-noservername"]
     return [openssl,"s_client","-connect",endpoint,*name_args],sni
 
-def tls_scan(target,port,openssl="openssl",server_name=None):
+def tls_scan(target,port,openssl="openssl",server_name=None,deadline=None):
     base,sni=tls_client_args(target,port,server_name,openssl)
     args=base+["-tls1_3","-brief"]
-    baseline=probe(args)
-    groups=[probe(args,g) for g in GROUPS]
+    baseline=probe(args,deadline=deadline)
+    groups=[probe(args,g,deadline=deadline) for g in GROUPS]
     # Sertifika adı SNI varsa ona, yoksa bağlanılan adrese (IP veya hostname) göre doğrulanır
     if sni:
         verify=["-verify_hostname",sni]
@@ -64,13 +74,21 @@ def tls_scan(target,port,openssl="openssl",server_name=None):
             verify=["-verify_ip",target]
         except ValueError:
             verify=["-verify_hostname",target]
-    trust=run(args+verify+["-verify_return_error"])
-    cert=run(base+["-showcerts"])
+    trust=run(args+verify+["-verify_return_error"],deadline=deadline)
+    cert=run(base+["-showcerts"],deadline=deadline)
     pem=match(r"(-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----)",cert["output"])
     details={}
     if pem:
-        p=subprocess.run([openssl,"x509","-noout","-subject","-issuer","-dates","-fingerprint","-sha256","-ext","subjectAltName"],input=pem,text=True,capture_output=True,timeout=10)
-        details={"output":p.stdout+p.stderr,"exit":p.returncode}
+        # Yerel x509 çözümlemesi de süreç grubu, çıktı sınırı ve ortak deadline altında çalışır
+        budget=remaining(deadline,10)
+        if budget>0:
+            try:
+                p=run_bounded([openssl,"x509","-noout","-subject","-issuer","-dates","-fingerprint","-sha256","-ext","subjectAltName"],input=pem.encode("ascii","replace"),timeout=budget,max_bytes=MAX_COMMAND_OUTPUT)
+                details={"output":diagnostic_text(p.stdout+p.stderr)[0],"exit":p.returncode}
+            except (OutputLimitExceeded,ReaderError,OSError,subprocess.TimeoutExpired):
+                details={"output":"certificate details unavailable","exit":None}
+        else:
+            details={"output":"probe deadline exceeded","exit":None}
     hybrid=[g["requested_group"] for g in groups[:4] if g["status"]=="verified"]
     classical=[g["requested_group"] for g in groups[4:] if g["status"]=="verified"]
     return {"sni":{"sent":sni is not None,"server_name":sni},"baseline":baseline,"groups":groups,"verified_hybrid_groups":hybrid,"verified_classical_groups":classical,"certificate":{"trust_verified":trust["exit"]==0 and "CONNECTION ESTABLISHED" in trust["output"],"verification":trust,"details":details},"readiness":{"hybrid_kex":"observed" if hybrid else "not_observed","classical_fallback":"observed" if classical else "unknown","crypto_agility":"not_assessed","numeric_score":None}}
@@ -95,10 +113,10 @@ def host_key_status(out):
     if "Host key verification failed" in out: return "rejected"
     return "not_observed"
 
-def ssh_scan(target,port,known_hosts=None):
+def ssh_scan(target,port,known_hosts=None,deadline=None):
     # SSH_AUTH_SOCK alt süreçten çıkarılır; IdentityAgent=none ile birlikte agent erişimi kapatılır
     env={k:v for k,v in os.environ.items() if k!="SSH_AUTH_SOCK"}
-    r=run(ssh_args(target,port,known_hosts),env=env); out=r["output"]
+    r=run(ssh_args(target,port,known_hosts),env=env,deadline=deadline); out=r["output"]
     alg=match(r"debug1: kex: algorithm: (\S+)",out)
     peer=out.split("peer server KEXINIT proposal",1)[-1] if "peer server KEXINIT proposal" in out else ""
     offered=match(r"debug2: KEX algorithms: (.+)",peer)

@@ -31,6 +31,10 @@ jobs:
         run: |
           docker build -t qa-ci-ssh:${{ github.run_id }} --build-arg BASE=qa-ci:${{ github.run_id }} -f Dockerfile.sshtest .
           docker run --rm --network none qa-ci-ssh:${{ github.run_id }} python -m unittest discover -s tests -p "test_ssh_fixture.py" -v
+      - name: Probe integration (real TLS/SSH over IPC, isolated fixture)
+        run: |
+          docker build -t qa-probe:${{ github.run_id }} -f Dockerfile.probe .
+          tools/probe_integration.sh qa-ci:${{ github.run_id }} qa-probe:${{ github.run_id }} qa-ci-ssh:${{ github.run_id }}
       - name: Celery and Redis security integration
         run: tools/ci_celery_e2e.sh qa-runtime:${{ github.run_id }} redis:7-alpine@sha256:efc27681bf81e6ed55cb581718b7818c6c04c39b1f9aa40854edd3ea2241b6ed
       - name: PostgreSQL integration tests
@@ -52,6 +56,7 @@ jobs:
         if: always()
         run: |
           rm -f lab-result.json
+          docker image rm qa-probe:${{ github.run_id }} || true
           docker image rm qa-ci-ssh:${{ github.run_id }} || true
           docker image rm qa-runtime:${{ github.run_id }} || true
           docker image rm qa-ci:${{ github.run_id }} || true

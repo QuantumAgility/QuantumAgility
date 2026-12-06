@@ -1,10 +1,12 @@
 # Isolated synthetic fixture only. Never combine with production compose.
+# Kablolama örneği: probe 65533:65532, worker istemcisi 65531 (ek grup 65532), socket worker'da read-only.
+# Gerçek entegrasyon testleri tools/probe_integration.sh ile yürütülür.
 services:
   probe:
     build:
       context: .
       dockerfile: Dockerfile.probe
-    user: "65533:65534"
+    user: "65533:65532"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -12,9 +14,25 @@ services:
     mem_limit: 256m
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m"]
     volumes:
-      - "${QA_TEST_SOCKET_DIR:?synthetic socket directory required}:/run/qa-probe"
+      - "probe_socket:/run/qa-probe"
+      - "probe_state:/var/lib/qa-probe"
       - "${QA_TEST_POLICY:?synthetic policy required}:/etc/qa/network-policy.json:ro"
     networks: [fixture]
+  worker-client:
+    image: "${QA_TEST_APP_IMAGE:?test image required}"
+    user: "65531:65534"
+    group_add: ["65532"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    volumes:
+      - "probe_socket:/run/qa-probe:ro"
+    depends_on: [probe]
+    command: ["sleep", "infinity"]
+volumes:
+  probe_socket: {}
+  probe_state: {}
 networks:
   fixture:
     internal: true

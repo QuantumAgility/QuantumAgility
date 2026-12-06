@@ -76,7 +76,8 @@ def execute_job(job_id):
                      "server_name":target["server_name"],"ssh_host_key":target["ssh_host_key"],
                      "ssh_host_key_sha256":target["ssh_host_key_sha256"],"policy_sha256":policy.sha256,
                      "allow_private":decision.category=="private"}
-            report=request_probe(request)
+            # Yanıt, worker'ın kendi politika nesnesi ve adres kararıyla birebir doğrulanır (fail-closed)
+            report=request_probe(request,policy=policy,address_class=decision.category)
         elif settings.QA_SCANNER_WORKER:
             raise PermissionError('Scanner worker accepts remote jobs only')
         elif settings.QA_CONTAINER_MODE:
