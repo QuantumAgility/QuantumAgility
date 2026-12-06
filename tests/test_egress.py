@@ -206,6 +206,12 @@ class FakeRunner:
             if args[1:] == ["-f", "-"]:
                 self.apply(layer, text)
                 return self.P()
+            if args[1:4] == ["-j", "list", "set"]:
+                key = (layer, args[5])
+                if key not in self.tables or f"list-{layer}" in self.fail:
+                    return self.P(1)
+                elem = [{"elem": {"val": {"concat": [ip, port]}, "timeout": t, "expires": t}} for (ip, port), t in self.tables[key]["elements"].items()]
+                return self.P(0, json.dumps({"nftables": [{"metainfo": {}}, {"set": {"name": "allow", "elem": elem}}]}))
             if args[1] == "-j" and args[2] == "list":
                 key = (layer, args[5])
                 if key not in self.tables:
@@ -255,6 +261,8 @@ class FakeRunner:
             self.tables[(layer, m.group(1))] = {"text": m.group(2), "elements": {}}
         for m in re.finditer(r"^(add|delete) element inet (\S+) allow \{ (.*) \}$", text, re.M):
             key = (layer, m.group(2))
+            if m.group(1) == "delete" and f"delete-{layer}" in self.fail:
+                raise RuntimeError("delete failed")
             if key not in self.tables:
                 raise RuntimeError("no such table")
             for part in m.group(3).split(", "):
@@ -269,7 +277,7 @@ class FakeRunner:
         return self.tables.get((layer, table), {}).get("elements", {})
 
 
-class HelperTests(unittest.TestCase):
+class HelperBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         os.chmod(self.tmp.name, 0o755)
@@ -315,6 +323,8 @@ class HelperTests(unittest.TestCase):
         with open(os.path.join(self.c.acks, f"{job_id}-{kind}.json")) as f:
             return json.load(f)
 
+
+class HelperTests(HelperBase):
     def test_first_sync_installs_both_layers(self):
         self.assertTrue(self.helper.sync())
         self.assertIn(("host", "quantumagility"), self.runner.tables)
@@ -521,6 +531,92 @@ class HelperTests(unittest.TestCase):
             self.assertNotIn(args[0], ("sh", "bash", "/bin/sh"))
             if args[-3:] == ["nft", "-f", "-"]:
                 self.assertIsInstance(text, str)
+
+
+class PartialFailureTests(HelperBase):
+    """Bir katmandaki hata diğer katmanda kalıcı veya beklenmeyen izin bırakmamalı."""
+
+    def grant_once(self, job_id=101):
+        self.request(job_id=job_id)
+        self.helper.sync()
+
+    def test_failed_rollback_leftover_is_removed_next_pass(self):
+        self.helper.sync(); self.approve()
+        orig = self.runner.dispatch
+        def failing(layer, args, text):
+            if layer == "host" and text and text.startswith("add element"):
+                return FakeRunner.P(1)
+            return orig(layer, args, text)
+        self.runner.dispatch = failing
+        self.runner.fail.add("delete-netns")            # geri alma da başarısız
+        self.grant_once()
+        self.assertEqual(self.ack()["code"], "apply_failed")
+        self.assertEqual(self.runner.elements("netns", "qa_netns"), {("9.9.9.9", 443): 180})   # artık kaldı
+        self.runner.dispatch = orig
+        # Silme hâlâ başarısız: yeni istekler reddedilir, artık element yeni izinle birleşmez
+        self.request(job_id=102)
+        self.assertFalse(self.helper.sync())
+        self.assertEqual(self.ack(102)["code"], "enforcement_unavailable")
+        self.runner.fail.discard("delete-netns")
+        self.helper.sync()
+        self.assertEqual(self.runner.elements("netns", "qa_netns"), {})
+        self.assertEqual(self.runner.elements("host", "quantumagility"), {})
+
+    def test_crash_between_add_and_state_save(self):
+        self.helper.sync(); self.approve()
+        with patch.object(qh.Helper, "save_grants", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.grant_once()
+        self.assertEqual(self.runner.elements("host", "quantumagility"), {("9.9.9.9", 443): 180})
+        self.helper.sync()                                # kayıtsız elementler iki katmandan silinir
+        self.assertEqual(self.runner.elements("host", "quantumagility"), {})
+        self.assertEqual(self.runner.elements("netns", "qa_netns"), {})
+
+    def test_manually_added_elements_are_removed(self):
+        self.helper.sync()
+        self.runner.tables[("host", "quantumagility")]["elements"][("1.1.1.1", 443)] = 180
+        self.runner.tables[("netns", "qa_netns")]["elements"][("1.1.1.1", 443)] = 180
+        self.helper.sync()
+        self.assertEqual(self.runner.elements("host", "quantumagility"), {})
+        self.assertEqual(self.runner.elements("netns", "qa_netns"), {})
+
+    def test_unreadable_set_blocks_new_grants(self):
+        self.helper.sync(); self.approve()
+        self.runner.fail.add("list-host")
+        self.grant_once()
+        self.assertEqual(self.ack()["code"], "enforcement_unavailable")
+        self.assertEqual(self.runner.elements("netns", "qa_netns"), {})
+
+    def test_revocation_with_one_layer_failing_converges(self):
+        self.helper.sync(); self.approve(aid="a-7")
+        self.grant_once()
+        self.runner.fail.add("delete-host")
+        self.helper.revoke("a-7")
+        self.assertEqual(self.runner.elements("netns", "qa_netns"), {})
+        self.assertEqual(self.runner.elements("host", "quantumagility"), {("9.9.9.9", 443): 180})
+        self.runner.fail.discard("delete-host")
+        self.helper.sync()
+        self.assertEqual(self.runner.elements("host", "quantumagility"), {})
+
+    def test_tampered_approvals_close_everything(self):
+        # Güven sınırı: onay dosyası root dışında yazılabilir hale gelirse mevcut izinler de kapanır
+        self.helper.sync(); self.approve()
+        self.grant_once()
+        os.chmod(self.c.approvals, 0o664)
+        with self.assertRaises(PermissionError):
+            self.helper.sync()
+        self.assertEqual(self.runner.elements("host", "quantumagility"), {})
+        self.assertEqual(self.runner.elements("netns", "qa_netns"), {})
+        self.assertEqual(self.helper.load_grants(), {})
+
+    def test_approvals_directory_writable_by_others_is_untrusted(self):
+        self.helper.sync(); self.approve()
+        os.chmod(os.path.dirname(self.c.approvals), 0o777)
+        try:
+            with self.assertRaises(PermissionError):
+                self.helper.sync()
+        finally:
+            os.chmod(os.path.dirname(self.c.approvals), 0o755)
 
 
 class TrustedPathTests(unittest.TestCase):

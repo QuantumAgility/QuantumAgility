@@ -264,6 +264,42 @@ class Helper:
         body = [clean(i) for i in items if "metainfo" not in i]
         return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
+    def set_elements(self, family_table, pid=None):
+        """Bir katmanın allow-set'indeki (ip, port) çiftleri; okunamazsa None."""
+        prefix = [] if pid is None else ["nsenter", "--target", str(pid), "--net", "--"]
+        p = self.run([*prefix, "nft", "-j", "list", "set", *family_table.split(), "allow"], check=False)
+        if p.returncode != 0:
+            return None
+        try:
+            items = json.loads(p.stdout)["nftables"]
+            pairs = set()
+            for item in items:
+                for e in (item.get("set") or {}).get("elem", []):
+                    val = e["elem"]["val"] if isinstance(e, dict) and "elem" in e else e
+                    ip, port = val["concat"]
+                    pairs.add((str(ipaddress.IPv4Address(ip)), int(port)))
+            return pairs
+        except (ValueError, KeyError, TypeError):
+            return None
+
+    def reconcile_elements(self, grants, pid, now):
+        """Değişmez: her katmanın allow-set'i aktif izinlerin alt kümesidir. Kısmi hata, çökme veya
+        elle eklenmiş elementler bu turda silinir; silinemeyen bir sonraki turda tekrar denenir."""
+        active = {(g["ip"], g["port"]) for g in grants.values() if g["expires_at"] > now}
+        layers = [(f"inet {HOST_TABLE}", None)] + ([(f"inet {NETNS_TABLE}", pid)] if pid is not None else [])
+        clean = True
+        for table, target in layers:
+            present = self.set_elements(table, target)
+            if present is None:
+                clean = False
+                continue
+            for ip, port in sorted(present - active):
+                try:
+                    self.nft(render_elements(table, [(ipaddress.IPv4Address(ip), port, 1)], delete=True), target)
+                except Exception:
+                    clean = False
+        return clean
+
     def table_ok(self, family_table, baseline_name, pid=None):
         """Mevcut tablo, kurulumda kaydedilen referans yapıyla birebir aynı mı?"""
         digest = self.table_digest(family_table, pid)
@@ -426,7 +462,13 @@ class Helper:
                 pid = self.netns_pid(policy)
             except EgressError:
                 pid = None
-            approvals = self.approvals(policy)
+            try:
+                approvals = self.approvals(policy)
+            except Exception:
+                # Onay dosyası değiştirilmiş/güvenilmez: mevcut izinler de kapatılır (fail-closed)
+                self.close_all()
+                self.save_grants({})
+                raise
             # Eksik veya değiştirilmiş tablo atomik olarak yeniden kurulur; PartOf= varsayılmaz
             host_ok = self.table_ok(f"inet {HOST_TABLE}", "host.baseline")
             if not host_ok:
@@ -450,14 +492,15 @@ class Helper:
                     del grants[job_id]
                     if g["approval"] not in valid_ids:
                         self.remove_elements([(ipaddress.IPv4Address(g["ip"]), g["port"])], pid)
-            if host_ok and netns_ok:
+            elements_clean = self.reconcile_elements(grants, pid, now)
+            if host_ok and netns_ok and elements_clean:
                 self.process_requests(policy, approvals, pid, grants)
             else:
                 self.reject_pending("enforcement_unavailable")
             self.save_grants(grants)
             self.prune_acks(now)
             self.write_status(policy, host_ok, netns_ok, pid)
-            return host_ok and netns_ok
+            return host_ok and netns_ok and elements_clean
 
     def process_requests(self, policy, approvals, pid, grants):
         dfd = open_dir(self.c.requests, self.c.worker_uid, mode_mask=0o077)

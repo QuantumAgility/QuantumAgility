@@ -102,6 +102,32 @@ access: elements expire on their own.
 The worker's request alone never opens anything; a compromised worker can at most
 use already-approved `ip:port` pairs for ≤ 180 s per job id, each job id once.
 
+### Partial failure between the two layers
+
+A grant is added to the namespace layer, then to the host layer; if the second
+add fails, the first is removed. Independently of that rollback, **every
+reconcile pass** reads both allow-sets from the kernel and deletes every element
+that is not backed by an active grant (failed rollback, crash between the kernel
+change and the state write, manual insertion, revocation where one delete
+failed). If a set cannot be read or a leftover cannot be deleted, no new request
+is granted in that pass and the helper reports failure; the pass is retried every
+5 s. Kernel timeouts (≤ 180 s) bound every element regardless of the helper.
+Invariant after each pass: each layer's allow-set ⊆ active grants.
+
+### Operator approvals are outside the worker's reach
+
+* Approvals live in `/etc/quantumagility/egress-approvals.json`, written only by
+  the root helper (`approve`/`revoke`); the file and every parent directory must
+  be root-owned and not group/world-writable or the helper refuses it.
+* If the approvals file (or the policy) becomes untrusted or unreadable, the
+  helper flushes both allow-sets, clears all grants and exits non-zero.
+* No container mounts `/etc/quantumagility`, `/var/lib/qa-egress`, the helper
+  code, the Docker socket or the helper lock; the worker's only writable host
+  path is its own request spool, acks are read-only, and only the probe sees the
+  helper status (read-only). `tools/check_egress_trust_boundary.py` checks this
+  on the effective compose configuration (with a negative control in
+  `tools/probe_integration.sh`).
+
 ### Helper hardening
 
 * Root-owned code location (`/usr/local/lib/quantumagility-egress`); the helper
@@ -172,21 +198,55 @@ file stops the start instead of becoming a directory). Host side:
 
 ## 8. Rollback
 
-* Host layer: `nft delete table inet quantumagility` (one atomic command; affects
-  no other table). Stop timers first: `systemctl disable --now
-  qa-egress-helper.timer qa-egress-helper.path qa-firewall.service`.
-* Probe layer: `docker compose --profile remote-scanner stop probe probe-net
-  scanner`; the namespace disappears with probe-net.
-* Grants: none survive (timeouts ≤ 180 s); approvals file can be kept or removed.
-* Production compose without the profile is unaffected by all of the above.
+Order matters: execution stops first, then the component that opens access, and
+the enforcement layer is removed last, so there is never a moment in which the
+probe runs while a layer is missing.
+
+1. **Stop execution** (no new jobs reach the probe, no probe traffic):
+   `docker compose -p quantumagility-selfhost … --profile remote-scanner stop scanner probe`
+   and confirm no job is `queued`/`running`.
+2. **Stop the helper** (no new grants; existing grants expire within ≤ 180 s):
+   `systemctl disable --now qa-egress-helper.path qa-egress-helper.timer`, then
+   wait for `qa-egress-helper.service` to be inactive.
+3. **Remove the probe namespace layer**:
+   `docker compose … --profile remote-scanner stop probe-net` (the namespace and
+   its table disappear with the container).
+4. **Remove the host layer last**: `systemctl disable --now qa-firewall.service`,
+   then `nft delete table inet quantumagility` (one atomic command; no other
+   table is touched).
+5. Optional: remove `/etc/quantumagility/egress-approvals.json`.
+
+The default compose (`up -d` without the profile) is unaffected by every step.
 
 ## 9. Isolated test plan (disposable VM only)
 
-VM: `tools/vm/qa-fwlab-create.sh` (requires approval and sudo): Ubuntu 24.04,
-4 vCPU, 8 GB, 40 GB, no GPU, libvirt `default` NAT network (no new host firewall
-rules), Docker 29.1.3 with iptables-legacy, ufw and nftables active. Synthetic
-listeners stand in for host services, LAN router, VPN, metadata and a public
-fixture. Never on the production host or the shared CI VM.
+VM: `tools/vm/qa-fwlab-create.sh` (operator runs it with sudo from a root-owned
+copy): Ubuntu 24.04 (signed checksum), 4 vCPU, 8 GB, 40 GB, no GPU, autostart
+off, Docker 29.1.3 (repository key fingerprint verified on the host) with
+iptables-legacy, ufw and nftables active. Pre-checks: binaries, KVM, disk,
+memory, existing domain/disk files; any failure rolls back only what that run
+created. The public key is strictly validated and cloud-init is generated as
+JSON (no YAML injection). `tools/vm/qa-fwlab-destroy.sh` deletes only a domain
+whose title and lab id match the root-owned id file and only its own disks.
+`tools/vm/qa-fwlab-preflight.sh` measures the installed versions and the lab
+guard inside the VM after cloud-init; kernel tests start only if it passes.
+
+### Lab network risk
+
+The VM is attached to the existing libvirt `default` NAT network, so — like any
+NAT guest — it could otherwise open connections to the host's services through
+the network gateway, to the LAN, to networks the host routes (VPN) and to the
+internet; the other guests on that network are currently shut off, and libvirt
+rejects forwarding into other libvirt networks (CI network). The production host
+firewall is **not** changed. Instead the VM confines itself: `qa_lab_guard`
+(in the VM's `/etc/nftables.conf`, re-loaded atomically by every nftables
+reload) drops every new connection leaving the VM's uplink (only DHCP renewal and
+replies are allowed) and accepts inbound SSH only from the network gateway. The
+preflight proves it with negative controls (internet, gateway SSH, gateway DNS
+blocked; drop counter increasing). All test targets are synthetic fixtures inside
+the VM (Docker networks, including fixtures with otherwise-public addresses that
+never leave the VM). Residual: during provisioning (package download, a few
+minutes) the guard is not yet active.
 
 | # | Test | Status |
 |---|---|---|

@@ -246,6 +246,9 @@ ok = (w["environment"]["QA_ACTIVE_SCANNER"] == "0" and set(w["networks"]) == {"b
       and p.get("read_only") and n["cap_add"] == ["NET_ADMIN"] and n["cap_drop"] == ["ALL"] and n.get("read_only")
       and list(n["networks"]) == ["scan"])
 sys.exit(0 if ok else 1)' "$PROFILED"
+expect "egress trust boundary (approvals, helper state, docker socket, caps)" bash -c "echo \"\$0\" | python3 '$HERE/tools/check_egress_trust_boundary.py'" "$PROFILED"
+TAMPERED=$(python3 -c 'import json,sys; c=json.loads(sys.argv[1]); c["services"]["scanner"]["volumes"].append({"type":"bind","source":"/etc/quantumagility","target":"/x"}); print(json.dumps(c))' "$PROFILED")
+expect "negative control: worker mounting /etc/quantumagility is flagged" bash -c "! echo \"\$0\" | python3 '$HERE/tools/check_egress_trust_boundary.py' >/dev/null" "$TAMPERED"
 expect "pinned networks: bridge names and subnets" python3 -c '
 import json,sys
 n=json.loads(sys.argv[1])["networks"]
