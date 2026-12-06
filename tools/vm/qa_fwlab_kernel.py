@@ -654,7 +654,10 @@ def probe_scan(ip, port, grant=True, job_id=None):
            "-e", "POLICY=/etc/qa/network-policy.json", "-e", "CLASS=public", "-e", "PRIVATE=0", "-e", "TIMEOUT=140"]
     cid = sh(["docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={PROJECT}",
               "--filter", "label=com.docker.compose.service=scanner"]).stdout.split()[0]
-    p = sh(["docker", "exec", *env, cid, "python3", "/app/tools/probe_client_check.py"], check=False, timeout=200)
+    # /app/tools runtime kullanıcılarına kapalı (image ayarı); istemci stdin'den verilir (probe_integration.sh ile aynı yaklaşım)
+    with open(f"{LAB}/src/tools/probe_client_check.py") as f:
+        client = f.read()
+    p = sh(["docker", "exec", "-i", *env, cid, "python3", "-"], input=client, check=False, timeout=200)
     try:
         out["probe"] = json.loads(p.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
