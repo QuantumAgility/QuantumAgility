@@ -115,6 +115,14 @@ is granted in that pass and the helper reports failure; the pass is retried ever
 5 s. Kernel timeouts (≤ 180 s) bound every element regardless of the helper.
 Invariant after each pass: each layer's allow-set ⊆ active grants.
 
+The grant record is written (fsynced, atomic rename) **before** either element
+is added (write-ahead). Lab T20 killed the helper with SIGKILL at several points
+of a grant: before this change an element could exist in both layers with no
+saved grant and no ack until the next pass (≤ 5 s, bounded by the TTL); now the
+invariant also holds at every instant of a pass. A crash between the write and
+the kernel change leaves only an element-less record that expires; the worker
+never received an ack for it.
+
 ### Operator approvals are outside the worker's reach
 
 * Approvals live in `/etc/quantumagility/egress-approvals.json`, written only by

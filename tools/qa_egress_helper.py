@@ -406,14 +406,27 @@ class Helper:
             raise EgressError("scan_bridge_not_exclusive")
         ttl = min(policy.job_ttl, approval["not_after"] - now)
         element = [(ip, port, ttl)]
+        # Write-ahead: izin kaydı element kernel'e girmeden önce diske yazılır. Helper iki adım arasında
+        # öldürülürse (lab T20, SIGKILL) kernel'de kayıtsız bir element kalmaz; kalan kayıt yalnızca
+        # elementsiz bir izindir ve süresi dolunca silinir.
+        grants[req["job_id"]] = {"ip": str(ip), "port": port, "nonce": req["nonce"], "approval": approval["id"],
+                                 "expires_at": now + ttl}
+        try:
+            self.save_grants(grants)
+        except OSError:
+            del grants[req["job_id"]]
+            raise
         try:
             self.nft(render_elements(f"inet {NETNS_TABLE}", element), pid)
             self.nft(render_elements(f"inet {HOST_TABLE}", element))
         except Exception:
+            del grants[req["job_id"]]
             self.remove_elements([(ip, port)], pid)
+            try:
+                self.save_grants(grants)
+            except OSError:
+                pass
             raise EgressError("apply_failed") from None
-        grants[req["job_id"]] = {"ip": str(ip), "port": port, "nonce": req["nonce"], "approval": approval["id"],
-                                 "expires_at": now + ttl}
         return now + ttl
 
     def release(self, req, pid, grants):

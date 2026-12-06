@@ -563,14 +563,43 @@ class PartialFailureTests(HelperBase):
         self.assertEqual(self.runner.elements("host", "quantumagility"), {})
 
     def test_crash_between_add_and_state_save(self):
+        # Write-ahead: izin kaydı diske yazılamazsa hiçbir element kernel'e girmez (lab T20: SIGKILL)
         self.helper.sync(); self.approve()
         with patch.object(qh.Helper, "save_grants", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 self.grant_once()
-        self.assertEqual(self.runner.elements("host", "quantumagility"), {("9.9.9.9", 443): 180})
-        self.helper.sync()                                # kayıtsız elementler iki katmandan silinir
         self.assertEqual(self.runner.elements("host", "quantumagility"), {})
         self.assertEqual(self.runner.elements("netns", "qa_netns"), {})
+        self.helper.sync()
+        self.assertEqual(self.runner.elements("host", "quantumagility"), {})
+        self.assertEqual(self.runner.elements("netns", "qa_netns"), {})
+
+    def test_grant_is_persisted_before_any_element_is_added(self):
+        """Lab T20: helper element ekledikten sonra, kaydetmeden önce öldürülürse kayıtsız erişim kalıyordu.
+        Her `add element` anında çift, diskteki grants.json'da zaten bulunmalı."""
+        self.helper.sync(); self.approve()
+        orig, seen = self.runner.dispatch, []
+
+        def checking(layer, args, text):
+            if text and text.startswith("add element"):
+                with open(os.path.join(self.c.state, "grants.json")) as f:
+                    saved = {(g["ip"], g["port"]) for g in json.load(f).values()}
+                seen.append((layer, ("9.9.9.9", 443) in saved))
+            return orig(layer, args, text)
+        self.runner.dispatch = checking
+        self.grant_once()
+        self.assertEqual(self.ack()["status"], "granted")
+        self.assertEqual(sorted(seen), [("host", True), ("netns", True)])
+
+    def test_failed_apply_removes_write_ahead_record(self):
+        self.helper.sync(); self.approve()
+        orig = self.runner.dispatch
+        self.runner.dispatch = lambda layer, args, text: FakeRunner.P(1) if layer == "netns" and text and \
+            text.startswith("add element") else orig(layer, args, text)
+        self.grant_once()
+        self.assertEqual(self.ack()["code"], "apply_failed")
+        with open(os.path.join(self.c.state, "grants.json")) as f:
+            self.assertEqual(json.load(f), {})
 
     def test_manually_added_elements_are_removed(self):
         self.helper.sync()
