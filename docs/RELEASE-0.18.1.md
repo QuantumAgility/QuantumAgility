@@ -1,6 +1,6 @@
-# QuantumAgility 0.18.1 — release candidate
+# QuantumAgility 0.18.1 — release candidate 1
 
-Status: **release candidate, not deployed.** Branch `hardening/v0.18.1`.
+Status: **RC1, not deployed; deployment needs separate approval.** Branch `hardening/v0.18.1`.
 Deployment-specific values are not recorded here.
 
 ## Summary
@@ -49,78 +49,69 @@ Expected effect on the current production data (checked read-only): one lab
 authorization (revoked, expired), no remote assets, no remote authorizations, no
 queued or running jobs. 0010 flags nothing.
 
-## Deployment plan
+## Deployment and rollback
 
-1. **Pause remote scanning** (separate, approved operation): confirm no job is
-   `queued`/`running`; stop the scanner service. Deploying 0.18.1 without a policy
-   file also makes the launch view reject remote jobs, so a queued remote job
-   cannot block lab launches.
-2. **Back up**: `pg_dump` of the database, copy of `assurance-local/` and
-   `reports/`; tag the current image as `quantumagility:0.18.0`.
-3. **Build**: `QA_SOURCE_COMMIT=<commit> docker compose -f compose.selfhost.yaml build`
-   (target `runtime`); run `tools/check_runtime_image.sh quantumagility:selfhost`.
-4. **Migrate**: the `init` service runs `migrate` and `register_methods`.
-5. **Review**: `python manage.py review_authorizations --dry-run`, then without
-   `--dry-run`.
-6. **Start** web and lab worker. Leave the scanner stopped until v0.18.2 network
-   enforcement and the policy file are in place.
-7. **Verify**: dashboard login with OTP; assurance evidence page shows the v0.13
-   bundle labelled legacy and the v0.14 bundle as `dual-v1` with
-   `pq_signature_verified: true`; one lab job (`validation`) completes;
-   `/app/BUILD-MANIFEST.json` shows the deployed commit.
+See `docs/DEPLOY-0.18.1.md`. It keeps the `quantumagility-selfhost` project,
+`.env.selfhost`, the HTTPS overlay, the running `QA_TLS_HOST`/`QA_TLS_PORT` and all
+persistent volumes; it keeps remote scanning off (scanner removed, `remote-scanner`
+profile, `QA_ACTIVE_SCANNER=0`, no network policy mounted) through deployment and
+rollback, and lists the data a schema rollback drops.
 
-## Rollback plan
-
-* **Before migrations ran**: re-tag `quantumagility:0.18.0` as
-  `quantumagility:selfhost` and recreate the services.
-* **After migrations ran (no new approvals worth keeping)**:
-  1. With the 0.18.1 image still deployed:
-     `python manage.py migrate scans 0008_asset_port_asset_protocol_asset_server_name_and_more`
-     (drops the 0.18.1 columns; private approvals and flags are lost; snapshots,
-     jobs and evidence are unchanged).
-  2. Re-tag and recreate with `quantumagility:0.18.0`.
-* **If the schema rollback fails**: stop services, restore the `pg_dump` taken in
-  step 2 of the deployment plan, start `quantumagility:0.18.0`.
-* Evidence bundles and `assurance-local/` are not modified by this release; no
-  rollback is needed for them.
-
-## Verification performed on the release candidate
-
-Local CI-equivalent run (`run-tests.sh`), all green:
+## Verification performed on RC1
 
 | Check | Result |
 |---|---|
-| Runtime image content check | pass |
-| Unit tests (test image) | 183 (4 skipped: sshd-only) |
-| Django tests (temporary PostgreSQL) | 89 |
+| Release build from `git archive` of the RC1 commit, `--no-cache` | manifest commit and source tree digest (147 files) match; untracked-file negative control detected |
+| Runtime image content check (incl. root-owned read-only `/app`, `pip check`) | pass |
+| Read-only root filesystem + noexec `/tmp` (migrate, gunicorn + static, lab, key drill, Celery worker) | pass |
+| Unit tests (test image) | 188 (4 skipped: sshd-only) |
+| Django tests (temporary PostgreSQL) | 90 |
 | SSH fixture integration (OpenSSH 10.0) | 4 |
-| Celery/Redis e2e (runtime image) | pass |
+| Celery/Redis e2e (runtime image, read-only) | pass |
 | Full lab pipeline (runtime image) | wire 6, cross 6, validation 9, lifecycle 10 |
 | Production v0.13 and v0.14 bundles (read-only) | cryptographic results identical to 0.18.0 |
 | Strict JSON compatibility of existing reports | 31/31 |
-| File-tree reproducibility (two `--no-cache` builds) | identical; image IDs differ |
+| File-tree reproducibility (two `--no-cache` builds from the archive) | 9 042 files identical; image IDs differ |
+| Migration/rollback rehearsal (0.18.0 image ↔ 0.18.1, synthetic PostgreSQL) | pass; no rows lost; evidence verifies with 0.18.0 code |
+| 0.18.0 image with 0.18.1 compose web command | login and static files served |
 
-Not yet verified: the GitHub-hosted CI run of this branch (no push yet).
+Not yet verified: the GitHub CI run of this branch (procedure in
+`docs/CI-PRIVATE-BRANCH.md`).
 
-## Remaining risks
+## Release blockers
 
-1. **No kernel-level egress enforcement** (v0.18.2). The scanner container can
-   reach host services, LAN, VPN and CI networks if the application is bypassed.
-   Mitigation until then: scanner stopped.
-2. **Scanner worker holds DB and Redis credentials and has egress** until the
-   worker/probe split (v0.18.2).
-3. **Redis password on the command line; one Redis user for all services**
-   (v0.18.2 design in `docs/celery-redis-security.md`).
-4. **Early task acknowledgement**: a crashed worker leaves a job `running` and
-   blocks launches (orphan reconciliation in v0.18.3).
-5. **Signatures cover a re-serialized manifest; no capture-time signing or
-   trusted timestamps** (Evidence Engine, v0.19–v0.20).
-6. **`pkeyutl` shares one failure message for mismatch and internal error**;
-   narrowed by pre-checks, removed only by the EVP API move (v0.19).
-7. **Key registry JSON file is writable by the service user**.
-8. **Debian pins depend on mirrors**; superseded versions break the build until
-   updated (intentional) or a snapshot is used.
-9. **Self-hosted CI runner shares a Docker daemon with another project**; must be
-   isolated before the repository becomes public.
-10. **Legacy `Dockerfile.wire/.cross` and the non-container local modes** remain
-    for development and are not covered by the runtime image checks.
+None open. Fixed in RC1: stale-PID `killpg` paths and unreaped children in
+`boundedproc`; writable runtime source/manifest; missing source provenance check;
+scanner restartable by `docker compose up -d`; remote admission only implicitly
+closed; review overwriting the migration's legacy reason.
+
+## Accepted risks for 0.18.1 (scanner off)
+
+1. No kernel-level egress enforcement. Accepted only because the scanner is
+   removed and remote admission is off.
+2. Scanner worker would hold DB/Redis credentials and have egress (not running).
+3. Redis password on the command line; one Redis user for all services.
+4. Early task acknowledgement: a crashed worker leaves a job `running`.
+5. `pkeyutl` reports mismatch and internal error with one message (narrowed by
+   pre-checks).
+6. Signatures cover a re-serialized manifest; no capture-time signing or trusted
+   timestamps.
+7. Key registry JSON is writable by the service user.
+8. Debian pins depend on mirrors; superseded versions stop the build.
+9. A process that calls `setsid()` escapes process-group cleanup (container is the
+   outer boundary).
+10. Build manifest is unsigned; the shared build host keeps BuildKit cache.
+11. Self-hosted CI runner shares a Docker daemon with another project (private
+    repository; mitigated by the run procedure).
+12. Production compose does not yet set `read_only: true` (tested, not enabled).
+
+## Deferred
+
+* **v0.18.2**: nftables enforcement with startup gate; worker/probe split;
+  separate Redis per queue with ACL files; `QA_NETWORK_POLICY` wiring and pinned
+  subnets; `read_only`/tmpfs in compose; re-enabling remote scanning.
+* **v0.18.3**: orphan job reconciliation and acknowledgement strategy; CI runner
+  isolation; decommission stale development services.
+* **v0.19+**: OpenSSL EVP API instead of `pkeyutl`; private-key snapshots;
+  DSSE/in-toto evidence with capture-time signing; signed build provenance;
+  Debian snapshot builds; byte-for-byte image reproducibility.
