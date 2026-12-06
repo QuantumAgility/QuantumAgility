@@ -1,0 +1,20 @@
+# Isolated synthetic fixture only. Never combine with production compose.
+services:
+  probe:
+    build:
+      context: .
+      dockerfile: Dockerfile.probe
+    user: "65533:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 32
+    mem_limit: 256m
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m"]
+    volumes:
+      - "${QA_TEST_SOCKET_DIR:?synthetic socket directory required}:/run/qa-probe"
+      - "${QA_TEST_POLICY:?synthetic policy required}:/etc/qa/network-policy.json:ro"
+    networks: [fixture]
+networks:
+  fixture:
+    internal: true

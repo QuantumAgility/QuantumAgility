@@ -11,8 +11,8 @@ from .methodology import record_methods
 from .authorization import LAB_MODES, ReauthorizationRequired
 from netpolicy import NetworkPolicyError, check_target, load_policy
 from .targets import target_config
-from sshkeys import canonical_host_key, known_hosts_file
-from contextlib import nullcontext
+from sshkeys import canonical_host_key
+from probe_ipc import request_probe
 
 logger=logging.getLogger(__name__)
 # Scanner ve lab çıktısı JSON'dur; bu sınırın üstü hatalı veya kötü niyetli kabul edilir
@@ -72,11 +72,11 @@ def execute_job(job_id):
                 host_key=canonical_host_key(target['ssh_host_key'])
                 if host_key.openssh!=target['ssh_host_key'] or host_key.fingerprint!=target['ssh_host_key_sha256']:
                     raise PermissionError('Host key snapshot is not canonical')
-            args=[sys.executable,str(settings.BASE_DIR/'scanner.py'),job.mode,'--target',target['ip'],'--port',str(target['port']),'--network-policy',settings.QA_NETWORK_POLICY,'--network-policy-sha256',policy.sha256]
-            if decision.category=='private':
-                args.append('--allow-private')
-            if job.mode=='tls' and target['server_name']:
-                args+=['--server-name',target['server_name']]
+            request={"job_id":job_id,"mode":job.mode,"ip":target["ip"],"port":target["port"],
+                     "server_name":target["server_name"],"ssh_host_key":target["ssh_host_key"],
+                     "ssh_host_key_sha256":target["ssh_host_key_sha256"],"policy_sha256":policy.sha256,
+                     "allow_private":decision.category=="private"}
+            report=request_probe(request)
         elif settings.QA_SCANNER_WORKER:
             raise PermissionError('Scanner worker accepts remote jobs only')
         elif settings.QA_CONTAINER_MODE:
@@ -92,20 +92,13 @@ def execute_job(job_id):
             args=[str(settings.BASE_DIR/".venv/bin/python"),str(settings.BASE_DIR/"scanner.py"),"ssh","--target","localhost","--known-hosts",str(settings.BASE_DIR/"reports/local-known-hosts")]
         else:
             raise ValueError("Invalid mode")
-        # Job'a özel known_hosts: yalnızca pinlenmiş IP, port ve kanonik anahtar; hata ve timeout'ta da silinir
-        keyfile=known_hosts_file(target['ip'],target['port'],host_key) if remote and job.mode=='ssh' else nullcontext()
-        with keyfile as known_hosts:
-            if known_hosts:
-                args+=['--known-hosts',known_hosts]
-            # Alt sürece gizli bilgi içeren ortam (DB parolası, broker URL, secret key) aktarılmaz
-            env=minimal_env({"QA_SCANNER_WORKER":"1"} if settings.QA_SCANNER_WORKER else None)
-            p=run_bounded(args,timeout=SUBPROCESS_TIMEOUT,max_bytes=MAX_REPORT_BYTES,env=env,cwd=settings.BASE_DIR)
+        if not remote:
+            p=run_bounded(args,timeout=SUBPROCESS_TIMEOUT,max_bytes=MAX_REPORT_BYTES,env=minimal_env(),cwd=settings.BASE_DIR)
             if p.returncode!=0:
                 raise subprocess.CalledProcessError(p.returncode,args[:3])
-        # Evidence JSON bayt olarak katı çözümlenir; geçersiz UTF-8 değiştirilmeden reddedilir
-        if not isinstance(p.stdout,bytes):
-            raise TypeError("subprocess evidence must be bytes")
-        report=strict_loads(p.stdout)
+            if not isinstance(p.stdout,bytes):
+                raise TypeError("subprocess evidence must be bytes")
+            report=strict_loads(p.stdout)
         assessment=assess(report) if job.mode in ("tls","ssh") else {}
         with transaction.atomic():
             scan=Scan.objects.create(mode=job.mode,target=(f"{target['ip']}:{target['port']}" if remote else "isolated-lab" if job.mode in LAB_MODES else "localhost"),evidence=report,assessment=assessment)

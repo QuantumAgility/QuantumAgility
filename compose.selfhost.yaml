@@ -14,7 +14,7 @@ x-app: &app
     QA_CONTAINER_MODE: "1"
     # Remote TLS/SSH tarama kabulü varsayılan olarak kapalıdır (0.18.1). Açmak için v0.18.2 ağ
     # uygulaması, politika dosyası ve ayrı onay gerekir; .env.selfhost bu değeri içermemelidir.
-    QA_ACTIVE_SCANNER: ${QA_ACTIVE_SCANNER:-0}
+    QA_ACTIVE_SCANNER: "0"
     QA_EXTRA_HOSTS: ${QA_EXTRA_HOSTS:-}
   networks: [backend]
   cap_drop: [ALL]
@@ -79,10 +79,10 @@ services:
       QA_DB_PORT: "5432"
       QA_BROKER_URL: redis://:${QA_REDIS_PASSWORD:?required}@redis:6379/0
       QA_CONTAINER_MODE: "1"
-      QA_ACTIVE_SCANNER: ${QA_ACTIVE_SCANNER:-0}
+      QA_ACTIVE_SCANNER: "0"
       QA_SCANNER_WORKER: "1"
-    networks: [backend, scanner_egress]
-    command: ["celery","-A","quantumweb","worker","--concurrency=1","--loglevel=INFO","-Q","scanner"]
+    networks: [backend]
+    command: ["sh","-ec","echo Remote scanner disabled pending kernel enforcement; exit 1"]
     depends_on:
       init:
         condition: service_completed_successfully
@@ -90,7 +90,6 @@ services:
         condition: service_started
     restart: unless-stopped
 networks:
-  scanner_egress: {}
   backend:
     internal: true
   frontend: {}

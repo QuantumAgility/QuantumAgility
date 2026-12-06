@@ -66,47 +66,32 @@ class SSHAuthorizationTests(TestCase):
         self.assertTrue(form.is_valid(),form.errors)
         self.assertEqual(form.save().ssh_host_key,self.key)
 
-    def capture_run(self,result=None,error=None):
-        seen={}
-        def fake_run(args,**kwargs):
-            path=args[args.index('--known-hosts')+1]
-            seen.update(args=args,path=path,content=Path(path).read_text(),file_mode=stat.S_IMODE(os.stat(path).st_mode),dir_mode=stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode))
-            if error: raise error
-            return result
-        return seen,fake_run
-
     @patch('scans.tasks.record_scan')
     @patch('scans.tasks.record_methods')
     @patch('scans.tasks.assess',return_value={})
-    def test_worker_writes_only_canonical_key(self,*_):
-        report=subprocess.CompletedProcess([],0,json.dumps({'version':'0.2.0','mode':'ssh','result':{}}).encode(),b'')
-        seen,fake=self.capture_run(result=report)
+    def test_worker_sends_canonical_key(self,*_):
         job=self.job()
-        with patch('scans.tasks.run_bounded',side_effect=fake):
+        with patch('scans.tasks.request_probe',return_value={'version':'0.2.0','mode':'ssh','result':{}}) as probe:
             execute_job(job.pk)
         job.refresh_from_db()
         self.assertEqual(job.status,'completed',job.error)
-        self.assertEqual(seen['content'],f"[9.9.9.10]:2222 {self.key}\n")
-        self.assertNotIn('admin@host',seen['content'])
-        self.assertEqual((seen['file_mode'],seen['dir_mode']),(0o600,0o700))
-        self.assertFalse(os.path.exists(os.path.dirname(seen['path'])))
-        self.assertEqual(seen['args'][seen['args'].index('--target')+1],'9.9.9.10')
+        request=probe.call_args.args[0]
+        self.assertEqual(request['ssh_host_key'],self.key)
+        self.assertEqual(request['ssh_host_key_sha256'],canonical_host_key(self.key).fingerprint)
+        self.assertEqual(request['ip'],'9.9.9.10')
+        self.assertEqual(request['port'],2222)
 
-    def test_worker_cleans_up_on_failure_and_timeout(self):
-        for error in (subprocess.CalledProcessError(255,['ssh']),subprocess.TimeoutExpired(['ssh'],150)):
-            with self.subTest(error=type(error).__name__):
-                seen,fake=self.capture_run(error=error)
-                job=self.job()
-                with patch('scans.tasks.run_bounded',side_effect=fake):
-                    execute_job(job.pk)
-                job.refresh_from_db()
-                self.assertEqual(job.status,'failed')
-                self.assertFalse(os.path.exists(os.path.dirname(seen['path'])))
+    def test_worker_fails_on_probe_timeout(self):
+        job=self.job()
+        with patch('scans.tasks.request_probe',side_effect=TimeoutError):
+            execute_job(job.pk)
+        job.refresh_from_db()
+        self.assertEqual(job.status,'failed')
 
     def test_worker_rejects_key_changed_after_job_creation(self):
         job=self.job()
         self.asset.ssh_host_key=new_key(); self.asset.save()
-        with patch('scans.tasks.run_bounded') as run:
+        with patch('scans.tasks.request_probe') as run:
             execute_job(job.pk)
         job.refresh_from_db()
         self.assertEqual(job.status,'failed')
@@ -121,7 +106,7 @@ class SSHAuthorizationTests(TestCase):
         Authorization.objects.filter(pk=self.auth.pk).update(target_snapshot=forged)
         with patch.object(Authorization,'review',return_value=(True,'')), \
              patch('scans.tasks.target_config',return_value=forged), \
-             patch('scans.tasks.run_bounded') as run:
+             patch('scans.tasks.request_probe') as run:
             execute_job(job.pk)
         job.refresh_from_db()
         self.assertEqual(job.status,'failed')
