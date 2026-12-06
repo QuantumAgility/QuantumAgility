@@ -8,7 +8,7 @@ PG="${2:?postgres image required}"
 NAME="qa-readonly-$$-${RANDOM}"
 PW="$(openssl rand -hex 16)"
 HARDEN=(--read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m --cap-drop ALL --security-opt no-new-privileges:true)
-cleanup() { docker rm -f "${NAME}-db" "${NAME}-web" >/dev/null 2>&1 || true; docker network rm "${NAME}" >/dev/null 2>&1 || true; }
+cleanup() { docker rm -f -v "${NAME}-db" "${NAME}-web" >/dev/null 2>&1 || true; docker network rm "${NAME}" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 docker network create --internal "${NAME}" >/dev/null
 docker run -d --name "${NAME}-db" --network "${NAME}" -e POSTGRES_USER=quantumagility -e POSTGRES_DB=quantumagility -e POSTGRES_PASSWORD="${PW}" "${PG}" >/dev/null

@@ -9,7 +9,7 @@ NAME="qa-celery-e2e-$$-${RANDOM}"
 PASSWORD="$(openssl rand -hex 24)"
 URL="redis://:${PASSWORD}@${NAME}-redis:6379/0"
 cleanup() {
-  docker rm -f "${NAME}-redis" "${NAME}-worker" >/dev/null 2>&1 || true
+  docker rm -f -v "${NAME}-redis" "${NAME}-worker" >/dev/null 2>&1 || true
   docker network rm "${NAME}" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT

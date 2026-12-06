@@ -11,7 +11,7 @@ NAME="qa-rehearsal-$$-${RANDOM}"
 PW="$(openssl rand -hex 16)"
 POLICY="$(mktemp -d)"
 mkdir -p "${OUT}"
-cleanup() { docker rm -f "${NAME}-db" >/dev/null 2>&1 || true; docker network rm "${NAME}" >/dev/null 2>&1 || true; rm -rf "${POLICY}"; }
+cleanup() { docker rm -f -v "${NAME}-db" >/dev/null 2>&1 || true; docker network rm "${NAME}" >/dev/null 2>&1 || true; rm -rf "${POLICY}"; }
 trap cleanup EXIT
 cat > "${POLICY}/policy.json" <<'EOF'
 {"schema":"qa-network-policy-1","protected_networks":[{"network":"172.30.10.0/24","label":"rehearsal"}],"private_networks":["10.20.0.0/16"]}
