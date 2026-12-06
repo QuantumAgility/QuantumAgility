@@ -42,15 +42,15 @@ Other services on the host are not touched:
 
 ## CI validity
 
-GitHub Actions run `47631944934` passed on commit
-`7f474bb8b33418ac6808c859f476b65d7862c9b3`. A release tag may point to that
-commit or to a descendant whose changes outside `docs/`, `README.md` and
-`tools/check_compose_scanner_off.py` are empty; anything else needs a new CI
-run first:
+A CI result is valid only for the exact commit it ran on. The run history is in
+`docs/RELEASE-0.18.1.md` (run `47631944934` → `7f474bb`; later runs listed
+there). A release tag may point to the commit of the latest successful run or
+to a descendant that changes only `docs/` and `README.md`; anything else needs
+a new CI run first:
 
 ```sh
-git diff --quiet 7f474bb8b33418ac6808c859f476b65d7862c9b3 v0.18.1 -- . \
-  ':(exclude)docs' ':(exclude)README.md' ':(exclude)tools/check_compose_scanner_off.py' \
+CI_SHA=<full SHA of the latest successful CI run>
+git diff --quiet "$CI_SHA" v0.18.1 -- . ':(exclude)docs' ':(exclude)README.md' \
   && echo "release tree = CI-validated tree"
 ```
 
@@ -97,9 +97,34 @@ tls_fingerprint() { openssl s_client -connect "$QA_TLS_HOST:$QA_TLS_PORT" -serve
 row_counts() { # $1 = psql command prefix
   $1 -c "select table_name || ' ' || (xpath('/row/c/text()', query_to_xml('select count(*) as c from public.' || quote_ident(table_name), false, true, '')))[1]::text from information_schema.tables where table_schema='public' and table_type='BASE TABLE' order by 1"
 }
+# Restore a dump into a throw-away PostgreSQL without network and compare row
+# counts with a reference file. Runs in a subshell: its EXIT trap always removes
+# the container and its anonymous volume, also on timeout or restore error, and
+# a failure returns non-zero without closing the interactive shell.
+restore_check() ( # $1 = dump file, $2 = reference row counts, $3 = output file
+  set -euo pipefail
+  R="qa-restore-check-$$"
+  trap 'docker rm -f -v "$R" >/dev/null 2>&1 || true' EXIT
+  docker run -d --rm --name "$R" --network none -e POSTGRES_PASSWORD="$(openssl rand -hex 16)" "$PG_PIN" >/dev/null
+  # TCP check: the image's initdb phase only listens on the Unix socket
+  ready=0
+  for _ in $(seq 1 "${RESTORE_READY_TIMEOUT:-60}"); do
+    if docker exec "$R" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then ready=1; break; fi
+    sleep 1
+  done
+  if [ "$ready" != 1 ]; then echo "restore check: PostgreSQL not ready within ${RESTORE_READY_TIMEOUT:-60} s" >&2; exit 1; fi
+  docker exec "$R" createdb -h 127.0.0.1 -U postgres restorecheck
+  docker exec -i "$R" pg_restore -h 127.0.0.1 -U postgres -d restorecheck --no-owner --exit-on-error < "$1"
+  row_counts "docker exec $R psql -h 127.0.0.1 -U postgres -d restorecheck -v ON_ERROR_STOP=1 -At" > "$3"
+  diff "$2" "$3"
+  echo "restore check: ok"
+)
 ```
 
-`tools/check_compose_scanner_off.py` is run from the checkout. Before step 6
+`tools/check_compose_scanner_off.py` fails closed: invalid JSON, a missing
+`init`, `web` or `worker` service, an unreadable `environment`, any
+`QA_ACTIVE_SCANNER` other than `"0"` or an enabled `scanner` service all exit
+non-zero. It is run from the checkout. Before step 6
 the checkout is still 0.18.0, which does not have it: run it from the 0.18.1
 release worktree (`python3 /path/to/release-worktree/tools/check_compose_scanner_off.py`),
 or skip `scanner_off` until step 6. It was verified against the production
@@ -146,17 +171,12 @@ or skip `scanner_off` until step 6. It was verified against the production
       succeeds and lists `scans_authorization`, `scans_job` and the evidence tables.
    3. Restorability, in a throw-away container without network:
       ```sh
-      R=qa-restore-check
-      docker run -d --rm --name $R --network none -e POSTGRES_PASSWORD="$(openssl rand -hex 16)" $PG_PIN >/dev/null
-      until docker exec $R pg_isready -U postgres >/dev/null 2>&1; do sleep 1; done
-      docker exec $R createdb -U postgres restorecheck
-      docker exec -i $R pg_restore -U postgres -d restorecheck --no-owner --exit-on-error < "$BACKUP/qa-0.18.0.dump"
       row_counts "$DB" > "$BACKUP/rows-live.txt"
-      row_counts "docker exec $R psql -U postgres -d restorecheck -v ON_ERROR_STOP=1 -At" > "$BACKUP/rows-restored.txt"
-      diff "$BACKUP/rows-live.txt" "$BACKUP/rows-restored.txt" && echo "restore check: ok"
-      docker stop $R   # --rm also removes its anonymous volume
+      restore_check "$BACKUP/qa-0.18.0.dump" "$BACKUP/rows-live.txt" "$BACKUP/rows-restored.txt"
+      test -z "$(docker ps -aq --filter name=qa-restore-check)"
       ```
-      Do not continue unless the row counts are identical.
+      Do not continue unless it prints `restore check: ok` (row counts
+      identical) and no `qa-restore-check` container is left.
    4. Files: `cp -a assurance-local reports "$BACKUP/"` and
       `(cd "$BACKUP" && find assurance-local reports -type f -exec sha256sum {} +) > "$BACKUP/files.sha256"`.
       `.env.selfhost` is not changed by the deployment and is not copied.
@@ -228,7 +248,9 @@ The schema rollback drops the private network approvals, their audit trail and
 the re-authorization flags (table below). Keep them before touching the schema:
 
 1. Full dump of the 0.18.1 state: `pg_dump -Fc` to `"$BACKUP/qa-0.18.1-pre-rollback.dump"`,
-   checksum, `pg_restore --list` and the throw-away restore check from step 6.3.
+   checksum, `pg_restore --list`, then
+   `row_counts "$DB" > "$BACKUP/rows-0.18.1.txt"` and
+   `restore_check "$BACKUP/qa-0.18.1-pre-rollback.dump" "$BACKUP/rows-0.18.1.txt" "$BACKUP/rows-0.18.1-restored.txt"`.
 2. Separate export of the columns that will be dropped:
    ```sh
    $DB -c "\copy (select id, private_network_approved_by_id, private_network_justification, private_network_approved_at, private_network_valid_until, private_network_target_sha256, private_network_revoked, requires_reauthorization, reauthorization_reason from scans_authorization order by id) to stdout with csv header" > "$BACKUP/authorization-0.18.1-columns.csv"
