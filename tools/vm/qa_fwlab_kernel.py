@@ -1138,7 +1138,7 @@ def t20():
     # (b) helper işlem ortasında öldürülür (SIGKILL, farklı anlarda): set her an aktif izinlerin alt kümesi kalır
     units("stop")
     kills = []
-    for delay in (0.05, 0.15, 0.3, 0.5, 0.8):
+    for delay in [round(0.05 * i, 2) for i in range(1, 21)]:
         j = job()
         write_request_as_worker(j, "44.31.0.10", 443)
         p = subprocess.Popen(HELPER + ["sync"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
