@@ -43,6 +43,12 @@ class ComposeScannerCheckTests(unittest.TestCase):
         _, problems = check(config(scanner={"environment": {"QA_ACTIVE_SCANNER": "0"}}))
         self.assertTrue(any("scanner service" in p for p in problems))
 
+    def test_probe_components_fail(self):
+        for name in ("probe", "probe-net"):
+            with self.subTest(service=name):
+                _, problems = check(config(**{name: {}}))
+                self.assertTrue(any(name in p for p in problems))
+
     def test_each_required_service_missing_fails(self):
         for name in REQUIRED_SERVICES:
             with self.subTest(service=name):

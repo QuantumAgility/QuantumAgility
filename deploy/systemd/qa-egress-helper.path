@@ -1,0 +1,9 @@
+[Unit]
+Description=QuantumAgility egress requests (trigger helper)
+
+[Path]
+PathExistsGlob=/var/lib/quantumagility/egress/requests/*.json
+Unit=qa-egress-helper.service
+
+[Install]
+WantedBy=paths.target

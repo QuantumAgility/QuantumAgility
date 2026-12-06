@@ -24,6 +24,9 @@ def policy_file(test, **changes):
 class PolicyFixtures(TestCase):
     """Ortak kurulum ve yardımcılar; test içermez."""
     def setUp(self):
+        # Kernel egress izni (root helper) bu testlerde verilmiş kabul edilir; ayrı test: EgressGrantTests
+        self.grant=patch('scans.tasks.request_grant',return_value=('n'*32,2**31)); self.grant_mock=self.grant.start(); self.addCleanup(self.grant.stop)
+        self.release=patch('scans.tasks.release_grant'); self.release_mock=self.release.start(); self.addCleanup(self.release.stop)
         User=get_user_model()
         self.superuser=User.objects.create_user(username='root-approver',is_staff=True,is_superuser=True)
         self.staff=User.objects.create_user(username='staff-operator',is_staff=True)
@@ -344,3 +347,30 @@ class NetworkAuthorizationRefinementTests(PolicyFixtures):
             response=self.client.post('/jobs/launch/',{'mode':'tls','authorization':auth.pk})
         self.assertEqual(response.status_code,400)
         self.assertFalse(Job.objects.exists())
+
+
+@override_settings(QA_ACTIVE_SCANNER=True, QA_SCANNER_WORKER=True, QA_NETWORK_POLICY=TEST_POLICY_PATH)
+class EgressGrantTests(PolicyFixtures):
+    """Worker kernel izni olmadan probe'a gitmez; izin her durumda erken kapatılır."""
+
+    def test_denied_grant_fails_job_without_probe(self):
+        from egress_client import EgressDenied
+        auth=self.authorize(self.asset(GLOBAL_IP))
+        job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
+        self.grant_mock.side_effect=EgressDenied('not_approved')
+        with patch('scans.tasks.request_probe') as run:
+            execute_job(job.pk)
+        job.refresh_from_db()
+        self.assertEqual(job.status,'failed'); self.assertIn('not_approved',job.error); run.assert_not_called()
+        self.release_mock.assert_not_called()
+
+    def test_grant_requested_for_exact_target_and_released_after_probe_error(self):
+        auth=self.authorize(self.asset(GLOBAL_IP))
+        job=Job.objects.create(mode='tls',authorization=auth,requested_by=self.superuser,authorization_snapshot=auth.snapshot())
+        with patch('scans.tasks.request_probe',side_effect=TimeoutError) as run:
+            execute_job(job.pk)
+        job.refresh_from_db()
+        self.assertEqual(job.status,'failed')
+        self.grant_mock.assert_called_once_with(job.pk,GLOBAL_IP,443)
+        self.release_mock.assert_called_once_with(job.pk,GLOBAL_IP,443,'n'*32)
+        run.assert_called_once()

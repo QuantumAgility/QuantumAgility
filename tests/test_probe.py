@@ -283,6 +283,10 @@ class SocketPathTests(unittest.TestCase):
 class HandleTests(Fixtures):
     def setUp(self):
         super().setUp()
+        # Çekirdek kapısı ayrı test edilir (tests/test_egress.py KernelGateTests); burada protokol test edilir
+        self.gate = patch.dict(os.environ, {"QA_PROBE_KERNEL_GATE": "fixture-disabled"})
+        self.gate.start()
+        self.addCleanup(self.gate.stop)
         self.tmp = tempfile.TemporaryDirectory()
         os.chmod(self.tmp.name, 0o700)
         self.policy_path = os.path.join(self.tmp.name, "policy.json")
@@ -361,6 +365,12 @@ class HandleTests(Fixtures):
                 outcome = handle(b, self.policy_path, self.journal, expected_peer=os.getuid())
         self.assertEqual(outcome, "peer_gone")
         run.assert_not_called()
+        self.assertNotIn(1, self.journal.seen)
+
+    def test_kernel_gate_rejects_before_burning_job_id(self):
+        with patch.dict(os.environ, {"QA_PROBE_KERNEL_GATE": "required"}):
+            outcome, reply = self.exchange(request=self.request)
+        self.assertEqual((outcome, reply["error"]), ("kernel_gate", "kernel_gate"))
         self.assertNotIn(1, self.journal.seen)
 
     def test_policy_unavailable(self):

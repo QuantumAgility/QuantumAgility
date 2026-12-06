@@ -1,0 +1,21 @@
+# Tek uzlaştırma turu: tabloları doğrular/yeniden kurar, iptal ve süreleri uygular, job isteklerini işler.
+[Unit]
+Description=QuantumAgility egress helper (one reconcile pass)
+After=docker.service qa-firewall.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/quantumagility-egress/qa_egress_helper.py sync
+TimeoutStartSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ReadWritePaths=/var/lib/qa-egress /var/lib/quantumagility/egress /var/lib/quantumagility/egress-status /run
+# nsenter (probe-net namespace'ine girmek), nft ve docker CLI için gereken en dar küme
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE
+RestrictAddressFamilies=AF_NETLINK AF_UNIX AF_INET
+MemoryMax=128M
+TasksMax=32

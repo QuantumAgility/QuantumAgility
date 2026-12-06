@@ -20,6 +20,9 @@ from probe_ipc import (MAX_REQUEST, MAX_RESPONSE, PROBE_BUDGET_SECONDS, PROBE_UI
                        SOCKET_PATH, WORKER_UID, context_of, peer_uid, receive, send)
 
 POLICY_PATH = "/etc/qa/network-policy.json"
+NETNS_MARKER = "/run/qa-netns/ready"
+EGRESS_STATUS = "/run/qa-egress-status/status.json"
+STATUS_MAX_AGE = 30
 REPLAY_PATH = "/var/lib/qa-probe/replay.journal"
 REPLAY_CAPACITY = 1_000_000
 REQUEST_TIMEOUT_SECONDS = 5
@@ -41,6 +44,47 @@ def probe_budget():
     except ValueError:
         return PROBE_BUDGET_SECONDS
     return min(max(value, 5), PROBE_BUDGET_SECONDS)
+
+
+def _read_root_file(path, limit=4096, owner=0):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != owner or st.st_mode & 0o022 or st.st_size > limit:
+            raise PermissionError("unexpected marker file")
+        return os.read(fd, limit + 1)
+    finally:
+        os.close(fd)
+
+
+def kernel_gate(now=None, marker=NETNS_MARKER, status=EGRESS_STATUS, owner=0):
+    """İki kernel katmanının yerinde olduğuna dair fail-closed ön kontrol (enforcement değildir).
+
+    - probe-net, kurallarını yükledikten sonra kendi namespace kimliğiyle bir işaret yazar; işaret
+      probe'un namespace'ine ait değilse (eski namespace, yeniden başlatma) istek reddedilir.
+    - Root helper son STATUS_MAX_AGE saniye içinde iki tabloyu da doğrulamış olmalıdır.
+    Asıl engelleme kernel'dedir; bu kontrol başarısızsa probe hiçbir bağlantı denemez.
+    """
+    mode = os.environ.get("QA_PROBE_KERNEL_GATE", "required")
+    if mode == "fixture-disabled":
+        return
+    if mode != "required":
+        raise RequestRejected("kernel_gate")
+    from strict_json import strict_loads
+    try:
+        ready = strict_loads(_read_root_file(marker, owner=owner))
+        state = strict_loads(_read_root_file(status, owner=owner))
+        own = os.readlink("/proc/self/ns/net")
+    except (OSError, ValueError):
+        raise RequestRejected("kernel_gate") from None
+    now = time.time() if now is None else now
+    if (not isinstance(ready, dict) or ready.get("schema") != "qa-netns-ready-1" or ready.get("table") != "qa_netns"
+            or ready.get("netns") != own):
+        raise RequestRejected("kernel_gate")
+    checked = state.get("checked_at") if isinstance(state, dict) else None
+    if (state.get("schema") != "qa-egress-status-1" or state.get("host_table") is not True
+            or state.get("netns_table") is not True or type(checked) is not int or not 0 <= now - checked <= STATUS_MAX_AGE):
+        raise RequestRejected("kernel_gate")
 
 
 def validate(request, policy):
@@ -210,6 +254,7 @@ def handle(conn, policy_path, journal, *, expected_peer=WORKER_UID):
             raise RequestRejected("invalid_request") from None
         if peer_closed(conn):
             return "peer_gone"
+        kernel_gate()
         journal.claim(job_id)
         deadline = time.monotonic() + probe_budget()
         try:

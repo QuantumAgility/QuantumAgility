@@ -1,0 +1,15 @@
+{
+  "schema": "qa-egress-policy-1",
+  "comment": "Copy to /etc/quantumagility/egress-policy.json (root:root 0644, parents root-owned). List every host-management, LAN infrastructure and VPN range in protected_networks. Real values never go into the repository.",
+  "scan_subnet": "10.250.12.0/28",
+  "probe_ip": "10.250.12.2",
+  "backend_subnet": "10.250.10.0/24",
+  "frontend_subnet": "10.250.11.0/24",
+  "uplink_interfaces": ["eth0"],
+  "protected_networks": [
+    {"network": "192.0.2.0/24", "label": "example management network"}
+  ],
+  "private_target_networks": [],
+  "job_ttl_seconds": 180,
+  "max_approval_days": 30
+}

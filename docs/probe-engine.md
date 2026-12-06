@@ -104,8 +104,14 @@ compromised probe can still fabricate a well-formed report. Evidence keeps
   at most the 5 s request timeout.
 * Docker internal networks used in the fixture are not proof of host-level
   isolation.
-* Production wiring (worker UID `65531`, socket volume, policy file mount, probe
-  egress network) is not done and requires the v0.18.2 kernel gate.
+* Production wiring (worker UID `65531`, socket volume, policy file mount,
+  probe-net namespace, pinned networks) is prepared in `compose.selfhost.yaml`
+  under the `remote-scanner` profile only, with `QA_ACTIVE_SCANNER: "0"`. It is
+  not deployed; kernel enforcement and its tests are in
+  `docs/network-enforcement.md`.
+* Kernel gate: before claiming a job id the probe requires the probe-net marker
+  for its own namespace and a fresh helper status (`kernel_gate` otherwise).
+  This is a health check; enforcement is in the kernel.
 
 ## Tests
 

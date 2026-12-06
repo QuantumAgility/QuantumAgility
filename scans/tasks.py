@@ -13,6 +13,7 @@ from netpolicy import NetworkPolicyError, check_target, load_policy
 from .targets import target_config
 from sshkeys import canonical_host_key
 from probe_ipc import request_probe
+from egress_client import release_grant, request_grant
 
 logger=logging.getLogger(__name__)
 # Scanner ve lab çıktısı JSON'dur; bu sınırın üstü hatalı veya kötü niyetli kabul edilir
@@ -76,8 +77,14 @@ def execute_job(job_id):
                      "server_name":target["server_name"],"ssh_host_key":target["ssh_host_key"],
                      "ssh_host_key_sha256":target["ssh_host_key_sha256"],"policy_sha256":policy.sha256,
                      "allow_private":decision.category=="private"}
-            # Yanıt, worker'ın kendi politika nesnesi ve adres kararıyla birebir doğrulanır (fail-closed)
-            report=request_probe(request,policy=policy,address_class=decision.category)
+            # Kernel izni: root helper operatör onayı ve host durumuyla doğrulamadan probe'a gidilmez.
+            # Worker'ın isteği tek başına izin oluşturmaz; ack olmadan job başarısız olur (fail-closed).
+            nonce,_=request_grant(job_id,target["ip"],target["port"])
+            try:
+                # Yanıt, worker'ın kendi politika nesnesi ve adres kararıyla birebir doğrulanır (fail-closed)
+                report=request_probe(request,policy=policy,address_class=decision.category)
+            finally:
+                release_grant(job_id,target["ip"],target["port"],nonce)
         elif settings.QA_SCANNER_WORKER:
             raise PermissionError('Scanner worker accepts remote jobs only')
         elif settings.QA_CONTAINER_MODE:

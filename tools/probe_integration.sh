@@ -77,7 +77,7 @@ HOST_KEY=$(docker exec "$N-ssh" cat /tmp/host.pub); OTHER_KEY=$(docker exec "$N-
 
 start_probe() {
   docker run -d --name "$N-probe" --network "$N-fx" --user 65533:65532 "${HARDEN[@]}" --pids-limit 32 --memory 256m \
-    -e QA_PROBE_BUDGET_SECONDS=20 -v "$N-sock:/run/qa-probe" -v "$N-state:/var/lib/qa-probe" \
+    -e QA_PROBE_BUDGET_SECONDS=20 -e QA_PROBE_KERNEL_GATE="${GATE:-fixture-disabled}" -v "$N-sock:/run/qa-probe" -v "$N-state:/var/lib/qa-probe" \
     -v "$WORK/policy.json:/etc/qa/network-policy.json:ro" "$PROBE_IMAGE" >/dev/null
 }
 wait_ready() { for _ in $(seq 1 40); do docker logs "$N-probe" 2>&1 | grep -q "probe ready" && return 0; [ "$(docker inspect -f '{{.State.Running}}' "$N-probe")" = true ] || return 1; sleep 0.25; done; return 1; }
@@ -192,6 +192,18 @@ docker run --rm --user 0 --network none -v "$N-sock:/s" --entrypoint rm "$PROBE_
 docker start "$N-probe" >/dev/null
 expect "probe starts again after cleanup" wait_ready
 
+echo "== kernel gate (default: required)"
+docker rm -f -v "$N-probe" >/dev/null
+GATE=required start_probe
+expect "probe with required gate starts" wait_ready
+R=$(client -e CASE=probe -e JOB=1450 -e IP="$TLS_IP" -e PORT=8443)
+expect "without netns marker and helper status: kernel_gate" test "$(json_get "$R" code)" = kernel_gate
+R=$(client -e CASE=probe -e JOB=1450 -e IP="$TLS_IP" -e PORT=8443)
+expect "kernel_gate rejection does not burn the job id" test "$(json_get "$R" code)" = kernel_gate
+docker rm -f -v "$N-probe" >/dev/null
+start_probe
+expect "probe (fixture gate) restarted" wait_ready
+
 echo "== 12. no production credentials in probe"
 ENVK=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$N-probe" | cut -d= -f1 | sort | tr '\n' ' '); echo "   probe env keys: $ENVK"
 expect "probe env has no secret/database/broker variables" bash -c "! echo '$ENVK' | grep -E -q 'SECRET|PASSWORD|BROKER|REDIS|POSTGRES|DJANGO|QA_DB'"
@@ -224,10 +236,21 @@ EOF
 DC=(docker compose -p "$N-cfg" --env-file "$WORK/synthetic.env" -f "$HERE/compose.selfhost.yaml" -f "$HERE/compose.https.yaml")
 expect "effective config: scanner absent, QA_ACTIVE_SCANNER=0" bash -c "QA_TLS_HOST=127.0.0.1 QA_ACTIVE_SCANNER=1 ${DC[*]} config --format json | python3 '$HERE/tools/check_compose_scanner_off.py'"
 PROFILED=$(QA_TLS_HOST=127.0.0.1 "${DC[@]}" --profile remote-scanner config --format json)
-expect "remote-scanner profile: command exits, no egress network, QA_ACTIVE_SCANNER=0" python3 -c '
+expect "remote-scanner profile: double lock and isolation" python3 -c '
 import json,sys
-s=json.loads(sys.argv[1])["services"]["scanner"]
-ok = s["command"][-1].endswith("exit 1") and set(s["networks"]) == {"backend"} and s["environment"]["QA_ACTIVE_SCANNER"] == "0"
+s=json.loads(sys.argv[1])["services"]
+w,p,n=s["scanner"],s["probe"],s["probe-net"]
+ok = (w["environment"]["QA_ACTIVE_SCANNER"] == "0" and set(w["networks"]) == {"backend"} and w["user"] == "65531:65534"
+      and w.get("group_add") == ["65532"] and any(v["target"] == "/run/qa-probe" and v.get("read_only") for v in w["volumes"])
+      and p["network_mode"] == "service:probe-net" and p["cap_drop"] == ["ALL"] and not p.get("cap_add") and p["user"] == "65533:65532"
+      and p.get("read_only") and n["cap_add"] == ["NET_ADMIN"] and n["cap_drop"] == ["ALL"] and n.get("read_only")
+      and list(n["networks"]) == ["scan"])
+sys.exit(0 if ok else 1)' "$PROFILED"
+expect "pinned networks: bridge names and subnets" python3 -c '
+import json,sys
+n=json.loads(sys.argv[1])["networks"]
+want={"backend":("qa-backend0","10.250.10.0/24",True),"frontend":("qa-front0","10.250.11.0/24",False),"scan":("qa-scan0","10.250.12.0/28",False)}
+ok=all(n[k]["driver_opts"]["com.docker.network.bridge.name"]==b and n[k]["ipam"]["config"][0]["subnet"]==s and bool(n[k].get("internal"))==i for k,(b,s,i) in want.items())
 sys.exit(0 if ok else 1)' "$PROFILED"
 
 echo "== probe log contains only fixed outcome codes"

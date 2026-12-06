@@ -67,11 +67,17 @@ services:
       redis:
         condition: service_started
     restart: unless-stopped
+  # --- Remote tarama (v0.18.2): yalnızca `--profile remote-scanner` ile ve kernel katmanları hazırken.
+  # QA_ACTIVE_SCANNER burada da "0" olarak sabittir: profil açılsa bile remote kabul kapalı kalır (çift kilit).
   scanner:
     <<: *app
-    # Remote scanner yalnızca açıkça istenirse başlar: `--profile remote-scanner`.
-    # Düz `docker compose up -d` (deploy veya rollback) bu servisi başlatmaz.
     profiles: ["remote-scanner"]
+    # scanner-worker: veritabanı/broker erişimi var, internet erişimi yok (yalnızca internal backend).
+    # Probe'a yalnızca read-only socket üzerinden ulaşır; kabul edilen tek peer UID 65531'dir.
+    user: "65531:65534"
+    group_add: ["65532"]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m"]
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?required}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
@@ -81,18 +87,116 @@ services:
       QA_CONTAINER_MODE: "1"
       QA_ACTIVE_SCANNER: "0"
       QA_SCANNER_WORKER: "1"
+      QA_NETWORK_POLICY: /etc/qa/network-policy.json
     networks: [backend]
-    command: ["sh","-ec","echo Remote scanner disabled pending kernel enforcement; exit 1"]
+    volumes:
+      - "probe_socket:/run/qa-probe:ro"
+      - type: bind
+        source: /var/lib/quantumagility/egress/requests
+        target: /var/lib/quantumagility/egress/requests
+        bind: {create_host_path: false}
+      - type: bind
+        source: /var/lib/quantumagility/egress/acks
+        target: /var/lib/quantumagility/egress/acks
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./deploy/network-policy.json
+        target: /etc/qa/network-policy.json
+        read_only: true
+        bind: {create_host_path: false}
+    command: ["celery","-A","quantumweb","worker","--concurrency=1","--loglevel=INFO","-Q","scanner"]
+    pids_limit: 64
+    mem_limit: 512m
     depends_on:
       init:
         condition: service_completed_successfully
       redis:
         condition: service_started
+      probe:
+        condition: service_healthy
     restart: unless-stopped
+  probe-net:
+    # Probe'un ağ namespace'i: her başlangıçta varsayılan-red kurallarını yükler. Yalnızca NET_ADMIN.
+    profiles: ["remote-scanner"]
+    build:
+      context: .
+      dockerfile: Dockerfile.probe-netns
+    image: quantumagility-probe-netns:selfhost
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt: ["no-new-privileges:true"]
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
+    networks:
+      scan:
+        ipv4_address: 10.250.12.2
+    volumes: ["probe_netns_ready:/run/qa-netns"]
+    healthcheck:
+      test: ["CMD", "nft", "list", "chain", "inet", "qa_netns", "output"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    pids_limit: 8
+    mem_limit: 32m
+    restart: unless-stopped
+  probe:
+    # Credential-free probe: probe-net namespace'ine capability'siz katılır, kendi kurallarını değiştiremez
+    profiles: ["remote-scanner"]
+    build:
+      context: .
+      dockerfile: Dockerfile.probe
+    image: quantumagility-probe:selfhost
+    network_mode: "service:probe-net"
+    user: "65533:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m"]
+    volumes:
+      - "probe_socket:/run/qa-probe"
+      - "probe_state:/var/lib/qa-probe"
+      - "probe_netns_ready:/run/qa-netns:ro"
+      - type: bind
+        source: /var/lib/quantumagility/egress-status
+        target: /run/qa-egress-status
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./deploy/network-policy.json
+        target: /etc/qa/network-policy.json
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,stat,sys; sys.exit(not stat.S_ISSOCK(os.lstat('/run/qa-probe/probe.sock').st_mode))"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    pids_limit: 32
+    mem_limit: 256m
+    depends_on:
+      probe-net:
+        condition: service_healthy
+    restart: unless-stopped
+# Sabit bridge adları ve subnet'ler (çakışma analizi: docs/network-enforcement.md). Host tablosu kuralları
+# bridge adlarına bağlıdır; ad veya subnet değişirse helper politikası ve tablo birlikte güncellenmelidir.
 networks:
   backend:
     internal: true
-  frontend: {}
+    driver_opts: {com.docker.network.bridge.name: qa-backend0}
+    ipam: {config: [{subnet: 10.250.10.0/24}]}
+  frontend:
+    driver_opts: {com.docker.network.bridge.name: qa-front0}
+    ipam: {config: [{subnet: 10.250.11.0/24}]}
+  scan:
+    driver_opts: {com.docker.network.bridge.name: qa-scan0}
+    ipam: {config: [{subnet: 10.250.12.0/28, gateway: 10.250.12.1}]}
 volumes:
   postgres: {}
   redis: {}
+  probe_socket: {}
+  probe_state: {}
+  probe_netns_ready: {}

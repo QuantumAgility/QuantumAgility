@@ -12,6 +12,8 @@ import json
 import sys
 
 REQUIRED_SERVICES = ("init", "web", "worker")
+# Remote tarama bileşenleri (v0.18.2): varsayılan yapılandırmada hiçbiri bulunmamalıdır
+REMOTE_SERVICES = ("scanner", "probe", "probe-net")
 
 
 def _environment(service):
@@ -33,8 +35,9 @@ def check(config):
     services = config.get("services") if isinstance(config, dict) else None
     if not isinstance(services, dict):
         return lines, ["compose config has no services mapping"]
-    if "scanner" in services:
-        problems.append("scanner service is enabled (remote-scanner profile active)")
+    for name in REMOTE_SERVICES:
+        if name in services:
+            problems.append(f"{name} service is enabled (remote-scanner profile active)")
     for name in REQUIRED_SERVICES:
         service = services.get(name)
         if not isinstance(service, dict):

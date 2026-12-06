@@ -1,0 +1,24 @@
+# QuantumAgility host egress tablosu (yalnızca drop içeren katman). Docker'dan önce kurulur ama
+# Docker'a bağımlılık eklenmez: bu birim başarısız olursa diğer projeler etkilenmez; probe-net
+# namespace katmanı ve probe'un çekirdek kapısı bu durumda da erişimi kapalı tutar.
+[Unit]
+Description=QuantumAgility egress table (inet quantumagility)
+After=nftables.service
+Before=docker.service
+# Yardımcıdır, tek başına güvenilmez: qa-egress-helper.timer tabloyu her turda doğrular ve yeniden kurar
+PartOf=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -I /usr/local/lib/quantumagility-egress/qa_egress_helper.py init
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/qa-egress /run
+CapabilityBoundingSet=CAP_NET_ADMIN
+RestrictAddressFamilies=AF_NETLINK AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

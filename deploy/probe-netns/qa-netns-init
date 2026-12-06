@@ -1,0 +1,15 @@
+#!/bin/sh
+# probe-net giriş noktası: probe'un katılacağı ağ namespace'inde varsayılan-red kurallarını yükler.
+# Yalnızca CAP_NET_ADMIN ile çalışır. Kurallar yüklenip doğrulanmadan hazır-işareti yazılmaz;
+# işaret bu namespace'in kimliğini taşır, bu yüzden eski bir namespace'ten kalan işaret geçersizdir.
+set -eu
+nft -f /etc/qa-netns/qa_netns.nft
+nft list chain inet qa_netns output >/dev/null
+nft list chain inet qa_netns input >/dev/null
+ns=$(readlink /proc/self/ns/net)
+umask 022
+rm -f /run/qa-netns/ready /run/qa-netns/ready.tmp
+printf '{"schema":"qa-netns-ready-1","netns":"%s","table":"qa_netns"}\n' "$ns" > /run/qa-netns/ready.tmp
+mv /run/qa-netns/ready.tmp /run/qa-netns/ready
+trap 'rm -f /run/qa-netns/ready; exit 0' TERM INT
+while :; do sleep 3600 & wait $!; done

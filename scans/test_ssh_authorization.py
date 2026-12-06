@@ -21,6 +21,9 @@ def new_key():
 @override_settings(QA_ACTIVE_SCANNER=True, QA_SCANNER_WORKER=True, QA_NETWORK_POLICY=TEST_POLICY_PATH)
 class SSHAuthorizationTests(TestCase):
     def setUp(self):
+        # Kernel egress izni (root helper) bu testlerde verilmiş kabul edilir; ayrı test: EgressGrantTests
+        self.grant=patch('scans.tasks.request_grant',return_value=('n'*32,2**31)); self.grant_mock=self.grant.start(); self.addCleanup(self.grant.stop)
+        self.release=patch('scans.tasks.release_grant'); self.release_mock=self.release.start(); self.addCleanup(self.release.stop)
         self.user=get_user_model().objects.create_user(username='ssh-operator')
         self.key=new_key()
         # Kullanıcı yorumlu ve boşluklu bir satır girer; kanonik biçim saklanmalı

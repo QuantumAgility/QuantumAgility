@@ -1,198 +1,238 @@
-# Network enforcement design (v0.18.2 proposal)
+# Kernel network enforcement (v0.18.2, commit 2)
 
-Status: **design only**. Nothing in this document has been applied. Real
-deployment addresses are intentionally not recorded here; keep them in
-`deploy/network-policy.json` (git-ignored). Evidence produced by the
-application records `kernel_enforcement: not_verified` until the checks in
-"Startup gate" below exist and pass.
+Status: **implemented in the development tree, not applied anywhere.** No
+production firewall, Docker daemon or container was changed. Kernel behaviour is
+validated only in the disposable VM (section 9); until those tests pass, evidence
+keeps `kernel_enforcement: not_verified` and remote scanning stays off
+(`QA_ACTIVE_SCANNER: "0"` hard-coded, components only in the `remote-scanner`
+profile). Real deployment addresses are never stored in this repository.
 
-## 1. Why application checks are not enough
+## 1. Threat model
 
-`netpolicy.py` decides which targets a managed scan may contact, but it runs in
-the same process an SSRF bug would abuse. A kernel-level control must still hold
-when the application is bypassed (bug, dependency compromise, crafted argument).
-
-## 2. Traffic classes that must be handled separately
-
-| Class | Netfilter path | Notes |
+| Actor | Can | Must not be able to |
 |---|---|---|
-| Container -> host's own addresses (bridge gateway, LAN IP, VPN IPs, other bridges' gateways) | **INPUT** | Not seen by `DOCKER-USER`/FORWARD. Applies to `internal: true` networks too. |
-| Container -> other hosts / internet | **FORWARD** | Docker's `DOCKER-USER` is evaluated here, but so is any nftables `forward` hook. |
-| Container -> host published port (`host-ip:port`) | PREROUTING DNAT, then FORWARD to the target container (or INPUT if userland proxy) | Match on `ct original ip daddr` as well as post-DNAT `ip daddr`. |
-| Container -> container on the **same bridge** | Bridge layer only | Without `br_netfilter` iptables/nftables `inet` hooks never see it. Isolate by network membership. |
-| Container -> Docker embedded DNS (127.0.0.11) | Inside the container namespace; dockerd forwards upstream from the host namespace | Cannot be filtered by host rules on the bridge interface; see section 6. |
+| Compromised **probe** (RCE in openssl/ssh parsing, scanner bug) | open TCP connections from its namespace; send bytes over the IPC socket | reach any destination that is not a currently granted `IPv4:TCP-port`; reach the host, other containers, LAN, VPN, metadata, DNS; change firewall rules; read credentials |
+| Compromised **scanner worker** (DB/broker credentials) | write job egress requests; call the probe | open kernel egress for a target the operator has not approved; extend a grant; replay an old grant; reach the internet itself |
+| Compromised **web** | create authorizations/jobs in the database | anything above (the database is not the kernel trust anchor) |
+| Remote **target server** | answer with crafted TLS/SSH data | make the probe connect elsewhere (no redirects followed, no DNS) |
+| **Operator mistake / host events** (nftables reload, Docker restart, reboot, table deleted) | remove the host table | open a window in which the probe reaches unauthorized targets |
+| Out of scope | root on the host, kernel exploits, Docker daemon compromise | — |
 
-## 3. Rule precedence (corrected)
+Trust anchors: host root (policy file, operator approvals, helper code) and the
+kernel. The application database is *not* a kernel trust anchor.
 
-Order is **never-deny -> scoped private allow -> private deny -> accept global**.
-A private allow entry can never open a "never" range.
-
-```
-table inet quantumagility {
-  # Never reachable from the scan bridge, whatever the application approved.
-  set never_v4 {
-    type ipv4_addr; flags interval
-    elements = { 0.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16,
-                 192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24, 198.18.0.0/15,
-                 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4,
-                 168.63.129.16,
-                 <every Docker subnet on this host>, <host management/VPN/CI ranges> }
-  }
-  # RFC 1918 targets with an application approval; ip . port, auto-expiring.
-  set private_allow {
-    type ipv4_addr . inet_service; flags timeout
-  }
-  set private_v4 {
-    type ipv4_addr; flags interval
-    elements = { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 }
-  }
-
-  chain input {
-    type filter hook input priority filter - 10; policy accept;
-    iifname { "qa-scan0", "qa-probe0" } ct state established ct direction reply accept
-    iifname { "qa-scan0", "qa-probe0", "qa-backend0" } counter drop
-  }
-
-  chain forward {
-    type filter hook forward priority filter - 10; policy accept;
-    # Replies to connections the probe opened; nothing related/new is let in this way
-    iifname "qa-scan0" ct state established ct direction original accept
-    iifname "qa-scan0" ip daddr @never_v4 counter drop
-    iifname "qa-scan0" ct original ip daddr @never_v4 counter drop
-    iifname "qa-scan0" ip daddr . tcp dport @private_allow counter accept
-    iifname "qa-scan0" ip daddr @private_v4 counter drop
-    iifname "qa-scan0" meta nfproto ipv6 counter drop
-    iifname "qa-scan0" meta l4proto != tcp counter drop
-    # Nothing on the internet may open connections towards the probe
-    oifname "qa-scan0" ct state new counter drop
-  }
-}
-```
-
-Notes on the choices above:
-
-* **Established exceptions** are limited to `established` (not `related`) and to
-  the direction that matches the scan flow. ICMP errors are dropped; scans only
-  need TCP.
-* **DNAT**: matching `ct original ip daddr` prevents reaching a host-published
-  port through the host's address even though the post-DNAT destination is a
-  container address in another subnet.
-* **IPv6**: QA networks have no IPv6 today; IPv6 from the scan bridge is dropped
-  regardless, so enabling IPv6 later cannot silently open a path.
-* **Protocols**: only TCP leaves the scan bridge (TLS and SSH). UDP is dropped,
-  which also blocks direct DNS from the probe.
-
-## 4. Private firewall allow entries
-
-* Scope: exactly one `ip . port` element per approved authorization, never a
-  subnet, never a port range.
-* Lifetime: element `timeout` = min(private approval expiry, authorization
-  expiry) - now. Expiry in the kernel does not depend on the application.
-* Ownership: added by a root-owned host helper that reads an approvals export
-  and validates each entry against `deploy/network-policy.json`
-  (`private_networks`, never `protected_networks`). The application cannot write
-  firewall state; private scanning therefore needs two independent keys.
-* Revocation: deleting the approval removes the element on the next helper run;
-  the timeout bounds the worst case.
-
-## 5. Process separation in v0.18.2: scanner worker and credential-free probe
-
-Moved from v0.19 into v0.18.2 (design only here).
+## 2. Architecture
 
 ```
- web, lab worker --- [qa-backend0, internal] --- db, redis
- scanner-worker ----/        |
-       |              (DB + Redis credentials, no egress)
-       +--- [qa-probe0, internal] --- probe --- [qa-scan0] --- internet (global unicast)
-                                       (no credentials, no backend access)
+          internal backend (qa-backend0, no egress, host INPUT dropped)
+ web ─┬─ db, redis
+      └─ scanner-worker (uid 65531) ── Unix socket (ro mount) ──┐
+             │ job egress request (spool, worker-owned dir)      │
+             ▼                                                   │
+   root helper (host, systemd timer + path unit)                 │
+   operator approvals + host state → nft elements (timeout)      │
+             │ nsenter (host root only)                          │
+             ▼                                                   ▼
+  host table inet quantumagility        probe-net netns: inet qa_netns (policy drop)
+  (deny-only overlay on qa-scan0)  ◄──  probe-net (NET_ADMIN only) + probe (uid 65533, no caps)
+                                         └─ qa-scan0 (10.250.12.0/28), probe is the only member
 ```
 
-* `scanner-worker`: Celery consumer for the `scanner` queue. Re-runs
-  authorization and network policy, then sends one request to the probe:
-  `{job_id, mode, ip, port, server_name, known_host_line, policy_sha256,
-  allow_private}`. It has no route to the internet.
-* `probe`: tiny HTTP-over-Unix-socket or loopback-free service on `qa-probe0`
-  only, plus `qa-scan0`. It re-validates the request with `netpolicy` (same
-  policy file, same SHA-256), runs `scanner.py` in managed mode with a minimal
-  environment, returns bounded JSON. It holds no database, Redis or Django
-  secrets, mounts nothing writable except tmpfs, and runs read-only.
-* Mutual authentication on `qa-probe0`: a per-deployment shared secret or a
-  Unix socket in a shared volume with file permissions; requests carry the job
-  ID and are single-use.
-* No Docker socket anywhere.
+### Two independent kernel layers
 
-Result: the only process with internet egress has no credentials, and the
-process with credentials has no egress.
+1. **Probe namespace (`inet qa_netns`)** — `policy drop` on output, input and
+   forward. The only accepts are exact `ip daddr . tcp dport @allow` (output) and
+   `ct direction reply ip saddr . tcp sport @allow` (input). Loopback is dropped
+   too, so Docker's embedded DNS (`127.0.0.11`, implemented inside the namespace)
+   is unreachable. The namespace is owned by `probe-net`, which has only
+   `CAP_NET_ADMIN`, loads the table on every start, verifies it and only then
+   writes a ready marker carrying its namespace identity. The probe joins with
+   `network_mode: service:probe-net` and **no capabilities**, so it cannot list or
+   change these rules. A fresh namespace (container recreated) gets the table
+   before the marker exists; if `probe-net` goes away its veth goes with it and
+   the probe has no network at all.
+2. **Host table (`inet quantumagility`)** — deny-only overlay, because Docker and
+   ufw use iptables-legacy: an `accept` in our nftables table would not exempt a
+   packet from their chains, while every `drop` here is final. Scoped to
+   `qa-scan0`/`qa-backend0`; all other traffic is untouched. Rules (in order):
+   input from QA bridges → drop; scan egress: non-IPv4 / non-TCP / DNAT'ed / wrong
+   source → drop; never-set (pre- and post-DNAT) → drop; not in allow-list (pre-
+   and post-DNAT) → drop. Replies: only `ct direction reply`, not from the
+   never-set, only from an allowed `ip . sport`. Backend: no egress, nothing routed
+   in.
 
-## 6. Docker embedded DNS
+Either layer alone keeps the probe at default-deny; deleting the host table
+(nftables reload, operator error) leaves the namespace layer intact; losing the
+namespace layer requires compromising `probe-net` (not the probe).
 
-The probe only connects to IP literals, so it needs no name resolution. Because
-embedded DNS is answered and forwarded by dockerd in the host namespace, host
-rules on `qa-scan0` cannot block it. Mitigations: the probe image sets an empty
-`/etc/resolv.conf` (read-only mount) and the probe code never resolves names;
-DNS-based exfiltration from a compromised probe remains a residual risk until the
-probe runs with `network_mode` restricted to a network whose DNS is disabled.
+### No established-connection bypass
 
-## 7. Startup gate: no scanner without rules
+Both layers check **every packet**, including established flows, against the
+allow-list. When an element expires (kernel timeout) or is deleted (revocation,
+release), the next packet of the existing connection is dropped. The helper also
+deletes the matching conntrack entries (`conntrack -D -p tcp -d IP --dport PORT`,
+host and namespace) — never a global flush.
 
-1. A host systemd unit `qa-firewall.service` loads the table from a file
-   (`nft -f`) and is `Before=` the compose unit that starts the probe;
-   the compose unit `Requires=` it.
-2. The probe runs a **canary self-test** at start and before each job: TCP
-   connect to its bridge gateway on a known open host port and to one address in
-   `never_v4` must fail within a short timeout. If either succeeds the probe
-   refuses work and reports `kernel_enforcement: failed`.
-3. Only when the canary passes does the probe report
-   `kernel_enforcement: verified_canary` in evidence. The application never
-   claims more than what the canary observed.
+## 3. Authorization trust boundary
 
-## 8. Restart behaviour
+A kernel element `IPv4 . TCP port` is added only when **all** hold:
 
-* **Docker restart**: Docker rewrites its own iptables chains; the separate
-  nftables table is untouched. Verify with `nft list table inet quantumagility`
-  after `systemctl restart docker`.
-* **nftables service reload**: a base configuration starting with
-  `flush ruleset` deletes every nftables table, including this one. Load the
-  table from an include placed after the flush, or run `qa-firewall.service`
-  with `After=nftables.service` and `PartOf=nftables.service` so it is re-applied.
-* **ufw reload**: on a host where `iptables` is the legacy backend, ufw does not
-  touch nftables tables. Verify; do not assume.
-* Mixed stacks: a packet must pass every layer; a drop in this table is final
-  even if Docker or ufw accept it.
+1. **Operator approval** on the host: `qa_egress_helper.py approve --ip --port
+   --days --reference --approver` (root) writes
+   `/etc/quantumagility/egress-approvals.json` (root-owned). Lifetime ≤
+   `max_approval_days` (≤ 30). The application cannot write this file.
+2. **Job request** from the worker: `requests/<job_id>-grant.json` in a
+   worker-owned 0700 spool directory; strict JSON, ≤ 1 KiB, fixed fields,
+   `requested_at` within 60 s (5 s skew), random 128-bit nonce. The job id is
+   journaled **before** any decision (root-owned, fsynced): a replay is refused
+   even after a helper restart.
+3. **Current host state**: target not in the never-set (special ranges, metadata,
+   loopback, multicast, reserved, CGNAT, TEST-NETs), not in `protected_networks`,
+   not a QA subnet, not a host address or route gateway, not in any current Docker
+   subnet, route lookup `unicast` via an uplink interface; RFC 1918 targets only in
+   `private_target_networks`, never a network/broadcast address; `qa-scan0` has
+   exactly one member.
 
-## 9. Impact on other production services
+Grant lifetime = `min(job_ttl_seconds (≤ 180), approval remaining)`, enforced as
+the element timeout in **both** layers. The worker asks for an early release
+after the job. Revocation (`revoke --id`) deletes the elements and the flows'
+conntrack entries immediately. Helper crash, timeout or invalid input never adds
+access: elements expire on their own.
 
-* Every rule matches `iifname`/`oifname` of QA bridges only. Other bridges,
-  libvirt, LXD and VPN interfaces are not matched.
-* Pin QA bridge names (`com.docker.network.bridge.name`) and subnets first, so
-  rules cannot drift onto another project's bridge after a recreate.
-* Before/after probe matrix must also be run from one non-QA container to show
-  its behaviour is unchanged.
+The worker's request alone never opens anything; a compromised worker can at most
+use already-approved `ip:port` pairs for ≤ 180 s per job id, each job id once.
 
-## 10. Rollout and rollback
+### Helper hardening
 
-1. Pin subnets and bridge names; regenerate `deploy/network-policy.json`.
-2. Record the probe matrix (scanner/probe container and one non-QA container).
-3. Apply the table with `nft -f`; re-run the matrix; check drop counters.
-4. Run the test suite and one authorized scan against a known public fixture.
-5. Rollback: `nft delete table inet quantumagility` (one atomic command).
+* Root-owned code location (`/usr/local/lib/quantumagility-egress`); the helper
+  refuses to run if its own code or imports are not root-owned and protected.
+* Policy and approvals: root-owned, not group/world-writable, every parent
+  directory checked, no symlinks, size-bounded, strict JSON, unknown fields
+  rejected.
+* Spool reads: `O_NOFOLLOW`, `fstat` after open (regular file, owner, `nlink == 1`,
+  size), names validated against content; acks written atomically (`O_EXCL` temp
+  + rename) into a root-owned directory the worker mounts read-only.
+* nft changes are single transactions via stdin (`nft -f -`); tables are rebuilt
+  atomically (`table … {}` + `delete table` + definition, never `flush ruleset`);
+  every value is re-rendered from `ipaddress`/`int`. No shell anywhere.
+* Exclusive `flock`; one reconcile pass per run; failure to install a layer marks
+  it unavailable, pending requests are denied and the status file says so.
+* Every pass verifies both tables against a baseline digest (structure without
+  handles/counters) and reinstalls them if missing or modified (`PartOf=` is not
+  relied upon), re-adding still-valid grants with their remaining time.
+* Untrusted or unreadable policy: all allow-list elements in both layers are
+  flushed (fail-closed) and the helper exits non-zero.
 
-## 11. Temporarily stopping the active scanner (operations note)
+## 4. Probe kernel gate (health check, not enforcement)
 
-While kernel enforcement is missing, stopping the scanner service removes the
-SSRF path entirely; lab modes keep working.
+Before claiming a job id the probe requires: the namespace marker
+(`/run/qa-netns/ready`, root-owned, read-only mount) naming **its own** network
+namespace, and a helper status (≤ 30 s old) reporting both tables present.
+Otherwise `kernel_gate` (job id not consumed). Enforcement is in the kernel; the
+gate only prevents work when the system is visibly not in the expected state.
+`QA_PROBE_KERNEL_GATE=fixture-disabled` exists for the isolated fixture only;
+any value other than `required`/`fixture-disabled` is refused.
 
-* Effect: jobs routed to the `scanner` queue stay in Redis and their Job rows
-  stay `queued`. The launch view refuses new jobs while any job is
-  `queued`/`running`, so a stuck remote job also blocks lab launches.
-* Procedure:
-  1. Confirm no job is `queued` or `running`; if one is, wait or mark it failed
-     (`error="Scanner paused"`).
-  2. `docker compose -f compose.selfhost.yaml stop scanner`. With
-     `restart: unless-stopped` a manually stopped container stays stopped across
-     Docker daemon restarts.
-  3. A later `docker compose up -d` starts it again; use
-     `docker compose up -d --scale scanner=0` or a profile to keep it off.
-  4. Optionally revoke remote authorizations so the UI cannot queue new remote
-     jobs that would sit in Redis.
-* Resume: `docker compose -f compose.selfhost.yaml start scanner`.
+## 5. DNS
+
+The namespace layer drops all loopback and UDP traffic, so the probe can neither
+query `127.0.0.11` (Docker embedded DNS) nor any resolver directly; the probe code
+never resolves names. Residual (to be confirmed in T23): Docker's embedded DNS
+listener lives in the namespace and dockerd forwards queries from the host side —
+the namespace drop must be shown to stop queries before they reach it.
+
+## 6. Pinned networks and collision analysis
+
+Read-only analysis on the production host (interfaces, all route tables, every
+Docker network, libvirt, LXD, ZeroTier/WireGuard ranges, special-purpose ranges
+and Docker's default address pools for future allocations):
+
+| Network | Bridge | Subnet | Result |
+|---|---|---|---|
+| backend | `qa-backend0` | `10.250.10.0/24` | free |
+| frontend | `qa-front0` | `10.250.11.0/24` | free |
+| scan | `qa-scan0` | `10.250.12.0/28` (gw `.1`, probe-net `.2`) | free |
+
+Rejected candidates: `172.31.250.0/24`, `192.168.250.0/24` (inside Docker default
+pools — a future project could get them), the LXD and ZeroTier ranges (in use).
+Pinning backend/frontend recreates those networks at the next deployment; that
+recreation is **not approved yet**.
+
+## 7. Deployment wiring (development tree only)
+
+`compose.selfhost.yaml` (profile `remote-scanner`; default `up -d` starts none of
+it): scanner-worker uid `65531` + group `65532`, read-only rootfs, backend only,
+socket and ack dir read-only, spool dir read-write; probe-net uid 0 with only
+`NET_ADMIN`, IPv6 disabled, fixed address; probe uid `65533:65532`, no caps,
+read-only, durable replay volume, marker and helper status read-only; resource
+limits on all three; bind mounts with `create_host_path: false` (a missing policy
+file stops the start instead of becoming a directory). Host side:
+`deploy/egress/install.sh` (installs, enables nothing), `deploy/systemd/*`,
+`deploy/egress-policy.example.json`.
+
+## 8. Rollback
+
+* Host layer: `nft delete table inet quantumagility` (one atomic command; affects
+  no other table). Stop timers first: `systemctl disable --now
+  qa-egress-helper.timer qa-egress-helper.path qa-firewall.service`.
+* Probe layer: `docker compose --profile remote-scanner stop probe probe-net
+  scanner`; the namespace disappears with probe-net.
+* Grants: none survive (timeouts ≤ 180 s); approvals file can be kept or removed.
+* Production compose without the profile is unaffected by all of the above.
+
+## 9. Isolated test plan (disposable VM only)
+
+VM: `tools/vm/qa-fwlab-create.sh` (requires approval and sudo): Ubuntu 24.04,
+4 vCPU, 8 GB, 40 GB, no GPU, libvirt `default` NAT network (no new host firewall
+rules), Docker 29.1.3 with iptables-legacy, ufw and nftables active. Synthetic
+listeners stand in for host services, LAN router, VPN, metadata and a public
+fixture. Never on the production host or the shared CI VM.
+
+| # | Test | Status |
+|---|---|---|
+| T1 | Baseline reachability matrix without tables (negative control) | BLOCKED (VM) |
+| T2 | Matrix with both layers: only granted pairs reachable, counters increase | BLOCKED (VM) |
+| T3 | Private `ip.port` grant: that pair open, other port closed, closed after timeout | BLOCKED (VM) |
+| T4 | Helper refuses never-set, host address, gateway, Docker subnet, CGNAT, multi-port | logic: PASS (unit); kernel: BLOCKED |
+| T5 | DNAT to host-published port dropped | BLOCKED (VM) |
+| T6 | `systemctl restart docker`: tables intact, matrix unchanged | BLOCKED (VM) |
+| T7 | `ufw reload`: tables intact | BLOCKED (VM) |
+| T8 | `systemctl reload nftables`: host table flushed → namespace layer still denies → helper reinstalls | logic: PASS (unit); kernel: BLOCKED |
+| T9 | Reboot: tables before containers, gate passes only after both layers | BLOCKED (VM) |
+| T10 | One host rule deleted: namespace layer still denies; helper detects digest change | logic: PASS (unit); kernel: BLOCKED |
+| T11 | Non-QA container matrix before/after identical | BLOCKED (VM) |
+| T12 | IPv6 enabled by mistake: probe IPv6 still dropped | BLOCKED (VM) |
+| T13 | Direct DNS (UDP 53) from probe dropped | BLOCKED (VM) |
+| T14 | Rollback `nft delete table` restores T1 matrix | BLOCKED (VM) |
+| T15 | Unauthorized global IP blocked | BLOCKED (VM) |
+| T16 | Authorized global IP:port reachable; other port of same IP blocked | BLOCKED (VM) |
+| T17 | Expiry during an active connection stops traffic | BLOCKED (VM) |
+| T18 | Revocation during an active scan stops traffic; scoped conntrack delete only | logic: PASS (unit); kernel: BLOCKED |
+| T19 | Host table deleted during an active scan: no unauthorized reach | logic: PASS (unit); kernel: BLOCKED |
+| T20 | Helper crash, timeout, malformed export: no new access | logic: PASS (unit); kernel: BLOCKED |
+| T21 | Stale or replayed export rejected (also after helper restart) | PASS (unit) |
+| T22 | Compromised worker requests unapproved target: denied, nothing added | PASS (unit); kernel: BLOCKED |
+| T23 | Embedded DNS and DNS exfiltration blocked | BLOCKED (VM) |
+| T24 | New Docker subnet overlapping an approved target: grant denied | PASS (unit); kernel: BLOCKED |
+| T25 | Canary/marker absent or stale: probe reports no success, refuses work | PASS (unit + container fixture) |
+| T26 | Host rule missing while namespace still denies (canary would stay unreachable): helper digest check flags it | logic: PASS (unit); kernel: BLOCKED |
+| T27 | Unexpected DNAT destination change dropped | BLOCKED (VM) |
+| T28 | Probe restart / host reboot: grants and journals consistent, marker re-issued | partly PASS (probe journal, container fixture); reboot BLOCKED |
+| T29 | Worker has no internet egress; probe cannot reach backend | container fixture PASS (network attachment); kernel: BLOCKED |
+| T30 | Another Docker project's connectivity before/after identical | BLOCKED (VM) |
+
+"PASS (unit)" means the decision logic is tested with a simulated runner; it is
+not evidence of kernel behaviour. Exit criterion for enabling remote scanning:
+every row passes in the VM with recorded counters.
+
+## 10. Residual risks
+
+* Kernel layers are untested until the VM exists (nft syntax including
+  `ct original … proto-dst` concatenations is unverified on 1.1.3).
+* Approved global targets are reachable by a compromised worker for ≤ 180 s per
+  job id; approval scope is the operator's responsibility.
+* `probe-net` holds `CAP_NET_ADMIN`; compromising it disables the namespace layer
+  (host layer remains).
+* Embedded DNS behaviour (section 5) must be confirmed in T23.
+* The helper trusts Docker's view of networks and the host routing table at the
+  time of each decision.

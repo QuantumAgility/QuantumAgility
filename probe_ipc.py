@@ -44,7 +44,7 @@ REQUEST_FIELDS = frozenset({"job_id", "mode", "ip", "port", "server_name", "ssh_
 # Probe'un döndürebileceği hata kodları; serbest metin (güvenilmeyen tanılama) taşınmaz
 ERROR_CODES = frozenset({"invalid_frame", "invalid_request", "policy_unavailable", "policy_mismatch",
                          "target_denied", "replayed_job", "replay_capacity", "replay_journal_error",
-                         "probe_internal"})
+                         "probe_internal", "kernel_gate"})
 
 
 class ProbeError(RuntimeError):
