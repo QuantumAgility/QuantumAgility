@@ -20,6 +20,8 @@ jobs:
         run: |
           docker build --target test --build-arg SOURCE_COMMIT=${{ github.sha }} -t qa-ci:${{ github.run_id }} .
           docker build --target runtime --build-arg SOURCE_COMMIT=${{ github.sha }} -t qa-runtime:${{ github.run_id }} .
+      - name: Standalone real signature verification
+        run: docker run --rm --network none -e PYTHONPATH=/app qa-ci:${{ github.run_id }} python tools/standalone_crypto_test.py tests/fixtures/evidence/wire-report-synthetic.json
       - name: Runtime image content check
         run: tools/check_runtime_image.sh qa-runtime:${{ github.run_id }}
       - name: Read-only root filesystem check
