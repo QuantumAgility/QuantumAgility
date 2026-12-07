@@ -27,6 +27,7 @@ def main(argv=None):
         else:
             p.add_argument("--ssh-host-key", help="trusted OpenSSH public key text")
     sub.add_parser("assess").add_argument("report")
+    sub.add_parser("cbom").add_argument("report")
     v = sub.add_parser("verify")
     v.add_argument("bundle")
     v.add_argument("--ed")
@@ -47,6 +48,11 @@ def main(argv=None):
                           authorized=a.authorized, allow_private=a.allow_private,
                           server_name=getattr(a, "server_name", None),
                           ssh_host_key=getattr(a, "ssh_host_key", None))
+        elif a.command == "cbom":
+            from .cbom import inventory
+            from evidence_bundle import read
+            from strict_json import strict_loads
+            result = inventory(strict_loads(read(a.report)))
         elif a.command == "assess":
             result = assess_file(a.report)
         elif a.command in ("dsse-sign", "dsse-verify"):
