@@ -5,6 +5,7 @@ from celery import shared_task
 from django.db import transaction
 from django.conf import settings
 from .models import Scan,Job
+from .job_state import transition, lock_running, JobStateConflict, QUEUED, RUNNING, COMPLETED, FAILED
 from assessment import assess
 from .audit import record_scan
 from .methodology import record_methods
@@ -29,7 +30,7 @@ def execute_job(job_id):
         logger.warning("execute_job rejected invalid job id type=%s",type(job_id).__name__)
         return
     # Atomik claim: aynı mesaj iki kez teslim edilse bile yalnızca bir worker queued -> running geçişini yapar
-    if not Job.objects.filter(pk=job_id,status="queued").update(status="running"):
+    if not transition(job_id, QUEUED, RUNNING):
         return
     job=Job.objects.get(pk=job_id)
     try:
@@ -109,11 +110,13 @@ def execute_job(job_id):
             report=strict_loads(p.stdout)
         assessment=assess(report) if job.mode in ("tls","ssh") else {}
         with transaction.atomic():
+            lock_running(job_id)
             scan=Scan.objects.create(mode=job.mode,target=(f"{target['ip']}:{target['port']}" if remote else "isolated-lab" if job.mode in LAB_MODES else "localhost"),evidence=report,assessment=assessment)
             record_methods(scan)
             record_scan(scan,asset=job.authorization.asset,authorization_snapshot=snapshot)
-            Job.objects.filter(pk=job_id).update(status="completed",scan=scan)
+            if not transition(job_id, RUNNING, COMPLETED, scan=scan):
+                raise JobStateConflict("completion lost ownership")
     except Exception as exc:
         # Yetki hatalarında neden de kaydedilir (yalnızca kendi ürettiğimiz mesajlar); diğerlerinde yalnızca tip
         error=f"{type(exc).__name__}: {exc}" if isinstance(exc,PermissionError) else type(exc).__name__
-        Job.objects.filter(pk=job_id).update(status="failed",error=error[:200])
+        transition(job_id, RUNNING, FAILED, error=error)

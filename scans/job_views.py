@@ -4,6 +4,7 @@ from django.shortcuts import redirect
 from django.http import HttpResponseBadRequest
 from django.db import transaction
 from .models import Job,Authorization
+from .job_state import ACTIVE_STATES, transition, QUEUED, FAILED
 from .tasks import execute_job
 from .brokers import publish_remote
 from .authorization import LAB_MODES
@@ -20,7 +21,7 @@ def launch(request):
         from django.db import connection
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_xact_lock(60401)")
-        if Job.objects.filter(status__in=["queued","running"]).exists():
+        if Job.objects.filter(status__in=ACTIVE_STATES).exists():
             return HttpResponseBadRequest("A job is already active")
         auth=Authorization.objects.select_related("asset").filter(pk=request.POST.get("authorization") if str(request.POST.get("authorization","")).isdigit() else None).first()
         policy=None
@@ -40,5 +41,5 @@ def launch(request):
         else:
             execute_job.delay(job.pk)
     except Exception:
-        Job.objects.filter(pk=job.pk,status="queued").update(status="failed",error="Queue unavailable")
+        transition(job.pk, QUEUED, FAILED, error="Queue unavailable")
     return redirect("/")
