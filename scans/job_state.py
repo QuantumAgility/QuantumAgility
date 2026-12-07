@@ -11,7 +11,8 @@ QUEUED = "queued"
 RUNNING = "running"
 COMPLETED = "completed"
 FAILED = "failed"
-ACTIVE_STATES = (QUEUED, RUNNING)
+ORPHANED = "orphaned"
+ACTIVE_STATES = (QUEUED, RUNNING, ORPHANED)
 TRANSITIONS = {QUEUED: frozenset((RUNNING, FAILED)),
                RUNNING: frozenset((COMPLETED, FAILED)),
                COMPLETED: frozenset(), FAILED: frozenset()}
@@ -65,3 +66,20 @@ def owned(job_id, token):
 
 def renew(job_id, token):
     return owned(job_id, token).update(heartbeat_at=Now(), lease_until=Now()+LEASE) == 1
+
+def expired_jobs():
+    from .jobs import Job
+    from django.db.models import Q
+    return Job.objects.filter(status=RUNNING).filter(
+        Q(lease_until__lte=Now()) | Q(lease_until__isnull=True) |
+        Q(owner_token__isnull=True))
+
+def quarantine_expired():
+    # Keep the global launch gate closed until an operator confirms execution stopped.
+    return expired_jobs().update(status=ORPHANED, owner_token=None,
+                                 lease_until=None, error="Worker lease expired")
+
+def resolve_orphan(job_id):
+    from .jobs import Job
+    return Job.objects.filter(pk=job_id, status=ORPHANED).update(
+        status=FAILED, error="Orphan resolved: operator confirmed execution stopped") == 1

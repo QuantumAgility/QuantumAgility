@@ -63,7 +63,7 @@ def main():
     report = {"broker": broker_state(queues)}
     if not args.no_db:
         from scans.models import Job
-        report["jobs"] = {s: Job.objects.filter(status=s).count() for s in ("queued", "running")}
+        report["jobs"] = {s: Job.objects.filter(status=s).count() for s in ("queued", "running", "orphaned")}
     b = report["broker"]
     pending = (b["errors"] or b["unacked"] is None or b["unacked"] > 0
                or b["unacked_hash"] is None or b["unacked_hash"] > 0
