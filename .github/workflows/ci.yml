@@ -29,7 +29,7 @@ jobs:
       - name: Test key usage check
         run: docker run --rm --network none qa-ci:${{ github.run_id }} python tools/check_test_key_usage.py
       - name: Unit tests
-        run: docker run --rm --network none qa-ci:${{ github.run_id }} python -m unittest discover -s tests
+        run: docker run --rm --network none -e QA_DSSE_REAL_TEST=1 qa-ci:${{ github.run_id }} python -m unittest discover -s tests
       - name: SSH fixture integration tests
         # sshd yalnızca test image'ında bulunur; production image'a eklenmez
         run: |

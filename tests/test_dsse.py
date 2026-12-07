@@ -32,6 +32,11 @@ class DSSETests(unittest.TestCase):
                 pubs[alg].write_bytes(crypto(["pkey","-in",str(keys[alg]),"-pubout"]))
             envelope = sign_report(report, keys)
             self.assertTrue(verify_report(envelope, pubs)["verified"])
+            with self.assertRaises(SchemaError):
+                verify_report(envelope, pubs, require_capture=True)
+            from quantumagility.dsse import capture_and_sign
+            captured = capture_and_sign(lambda: report, keys)
+            self.assertTrue(verify_report(captured, pubs, require_capture=True)["capture_claim"])
             bad = copy.deepcopy(envelope)
             sig = bad["signatures"][0]["sig"]
             bad["signatures"][0]["sig"] = ("A" if sig[0] != "A" else "B")+sig[1:]
