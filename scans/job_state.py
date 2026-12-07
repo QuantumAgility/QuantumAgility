@@ -106,3 +106,12 @@ def cancel_job(job_id):
         else:
             return False
         return True
+
+def quarantine_owned(job_id, token, error):
+    """Fence uncertain execution without reopening the global launch gate."""
+    from .jobs import Job
+    with transaction.atomic():
+        if not Job.objects.select_for_update().filter(pk=job_id).exists():
+            return False
+        return Job.objects.filter(pk=job_id, status=RUNNING, owner_token=token).update(
+            status=ORPHANED, owner_token=None, lease_until=None, error=error[:200]) == 1

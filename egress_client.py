@@ -95,9 +95,10 @@ def request_grant(job_id, ip, port, *, request_dir=REQUEST_DIR, ack_dir=ACK_DIR,
     return nonce, ack["expires_at"]
 
 
-def release_grant(job_id, ip, port, nonce, *, request_dir=REQUEST_DIR, now=time.time):
-    """Job bittiğinde izni erken kapatma isteği (en iyi çaba; kernel timeout'u zaten sınırlar)."""
-    try:
-        _write_request(request_dir, job_id, "release", ip, port, nonce, now())
-    except OSError:
-        pass
+def release_grant(job_id, ip, port, nonce, *, request_dir=REQUEST_DIR, ack_dir=ACK_DIR,
+                  timeout=ACK_WAIT_SECONDS, root_uid=0, now=time.time):
+    """Require a trusted acknowledgement of verified kernel cleanup."""
+    _write_request(request_dir, job_id, "release", ip, port, nonce, now())
+    ack = _wait(ack_dir, job_id, "release", nonce, timeout, root_uid)
+    if ack["status"] != "released" or ack["ip"] != ip or ack["port"] != port:
+        raise EgressDenied("cleanup_unverified")

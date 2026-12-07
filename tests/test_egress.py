@@ -226,7 +226,7 @@ class FakeRunner:
                     self.tables[key]["elements"].clear()
                 return self.P()
         if args[0] == "conntrack":
-            return self.P(1)
+            return self.P(0 if "-L" in args else 1)
         if args[:3] == ["ip", "-j", "addr"]:
             return self.P(0, json.dumps([{"ifname": "uplink0", "addr_info": [{"family": "inet", "local": "192.168.77.20", "prefixlen": 24}]},
                                          {"ifname": "docker0", "addr_info": [{"family": "inet", "local": "172.17.0.1", "prefixlen": 16}]}]))
@@ -499,6 +499,24 @@ class HelperTests(HelperBase):
             self.helper.sync()
         self.assertEqual(self.runner.elements("host", "quantumagility"), {})
         self.assertEqual(self.runner.elements("netns", "qa_netns"), {})
+
+    def test_release_denies_unverified_conntrack_cleanup(self):
+        self.helper.sync()
+        self.approve()
+        self.request()
+        self.helper.sync()
+        nonce = self.ack()["nonce"]
+        original = self.runner.__class__.__call__
+        def fail_list(runner, args, *a, **kw):
+            if "conntrack" in args and "-L" in args:
+                return runner.P(1)
+            return original(runner, args, *a, **kw)
+        from unittest.mock import patch
+        self.request(kind="release", nonce=nonce)
+        with patch.object(self.runner.__class__, "__call__", fail_list):
+            self.helper.sync()
+        self.assertEqual(self.ack(kind="release")["code"], "cleanup_unverified")
+        self.assertEqual(self.helper.load_grants(), {})
 
     def test_release_closes_element_early(self):
         self.helper.sync()

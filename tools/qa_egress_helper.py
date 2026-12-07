@@ -438,9 +438,23 @@ class Helper:
         if not g or g["nonce"] != req["nonce"] or g["ip"] != req["ip"] or g["port"] != req["port"]:
             raise EgressError("unknown_grant")
         del grants[req["job_id"]]
-        # Aynı hedefi kullanan başka aktif izin yoksa element erken kaldırılır
-        if not any(o["ip"] == g["ip"] and o["port"] == g["port"] for o in grants.values()):
-            self.remove_elements([(ipaddress.IPv4Address(g["ip"]), g["port"])], pid)
+        # Persist revocation before touching the kernel: restart must never restore it.
+        self.save_grants(grants)
+        pair = (g["ip"], g["port"])
+        if any((o["ip"], o["port"]) == pair for o in grants.values()):
+            raise EgressError("shared_grant")
+        self.remove_elements([(ipaddress.IPv4Address(g["ip"]), g["port"])], pid)
+        if pid is None:
+            raise EgressError("cleanup_unverified")
+        for table, target in ((f"inet {HOST_TABLE}", None), (f"inet {NETNS_TABLE}", pid)):
+            present = self.set_elements(table, target)
+            if present is None or pair in present:
+                raise EgressError("cleanup_unverified")
+            prefix = [] if target is None else ["nsenter", "--target", str(target), "--net", "--"]
+            result = self.run([*prefix, "conntrack", "-L", "-p", "tcp", "-d", pair[0],
+                               "--dport", str(pair[1])], check=False)
+            if result.returncode != 0 or result.stdout.strip():
+                raise EgressError("cleanup_unverified")
 
     def remove_elements(self, pairs, pid):
         """Elementleri iki katmandan da siler ve yalnızca ilgili akışların conntrack kayıtlarını temizler

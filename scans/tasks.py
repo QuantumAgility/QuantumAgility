@@ -5,7 +5,7 @@ from celery import shared_task
 from django.db import transaction
 from django.conf import settings
 from .models import Scan,Job
-from .job_state import JOB_BUDGET, owned, transition, lock_running, JobStateConflict, claim_job, RUNNING, COMPLETED, FAILED
+from .job_state import JOB_BUDGET, owned, quarantine_owned, transition, lock_running, JobStateConflict, claim_job, RUNNING, COMPLETED, FAILED
 from .job_heartbeat import heartbeat
 from assessment import assess
 from .audit import record_scan
@@ -15,7 +15,7 @@ from netpolicy import NetworkPolicyError, check_target, load_policy
 from .targets import target_config
 from sshkeys import canonical_host_key
 from probe_ipc import request_probe, WORKER_TIMEOUT_SECONDS
-from egress_client import release_grant, request_grant, ACK_WAIT_SECONDS
+from egress_client import release_grant, request_grant, ACK_WAIT_SECONDS, EgressDenied
 
 logger=logging.getLogger(__name__)
 # Scanner ve lab çıktısı JSON'dur; bu sınırın üstü hatalı veya kötü niyetli kabul edilir
@@ -45,6 +45,7 @@ def _execute_owned(job_id, token, lost, deadline):
             raise TimeoutError("job budget exhausted or ownership lost")
         return budget
     job=Job.objects.get(pk=job_id)
+    uncertain_remote = False
     try:
         if not job.authorization:
             raise PermissionError("Authorization missing")
@@ -94,14 +95,22 @@ def _execute_owned(job_id, token, lost, deadline):
             # Worker'ın isteği tek başına izin oluşturmaz; ack olmadan job başarısız olur (fail-closed).
             if not owned(job_id, token).exists():
                 raise JobStateConflict("job ownership lost")
-            nonce,expires_at=request_grant(job_id,target["ip"],target["port"],timeout=remaining(ACK_WAIT_SECONDS))
+            grant_timeout = remaining(ACK_WAIT_SECONDS)
+            uncertain_remote = True
+            try:
+                nonce,expires_at=request_grant(job_id,target["ip"],target["port"],timeout=grant_timeout)
+            except EgressDenied as exc:
+                if exc.code == "not_approved":
+                    uncertain_remote = False
+                raise
             try:
                 # Yanıt, worker'ın kendi politika nesnesi ve adres kararıyla birebir doğrulanır (fail-closed)
                 if not owned(job_id, token).exists():
                     raise JobStateConflict("job ownership lost")
                 report=request_probe(request,policy=policy,address_class=decision.category,timeout=remaining(min(WORKER_TIMEOUT_SECONDS,expires_at-time.time())),cancel=lost.is_set)
             finally:
-                release_grant(job_id,target["ip"],target["port"],nonce)
+                release_grant(job_id,target["ip"],target["port"],nonce,timeout=max(0.1,min(ACK_WAIT_SECONDS,deadline-time.monotonic())))
+            uncertain_remote = False
         elif settings.QA_SCANNER_WORKER:
             raise PermissionError('Scanner worker accepts remote jobs only')
         elif settings.QA_CONTAINER_MODE:
@@ -124,6 +133,7 @@ def _execute_owned(job_id, token, lost, deadline):
             if not isinstance(p.stdout,bytes):
                 raise TypeError("subprocess evidence must be bytes")
             report=strict_loads(p.stdout)
+
         assessment=assess(report) if job.mode in ("tls","ssh") else {}
         with transaction.atomic():
             lock_running(job_id, token)
@@ -135,4 +145,7 @@ def _execute_owned(job_id, token, lost, deadline):
     except Exception as exc:
         # Yetki hatalarında neden de kaydedilir (yalnızca kendi ürettiğimiz mesajlar); diğerlerinde yalnızca tip
         error=f"{type(exc).__name__}: {exc}" if isinstance(exc,PermissionError) else type(exc).__name__
-        transition(job_id, RUNNING, FAILED, error=error, token=token)
+        if uncertain_remote:
+            quarantine_owned(job_id, token, error)
+        else:
+            transition(job_id, RUNNING, FAILED, error=error, token=token)

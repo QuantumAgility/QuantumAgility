@@ -84,12 +84,12 @@ class SSHAuthorizationTests(TestCase):
         self.assertEqual(request['ip'],'9.9.9.10')
         self.assertEqual(request['port'],2222)
 
-    def test_worker_fails_on_probe_timeout(self):
+    def test_worker_quarantines_on_probe_timeout(self):
         job=self.job()
         with patch('scans.tasks.request_probe',side_effect=TimeoutError):
             execute_job(job.pk)
         job.refresh_from_db()
-        self.assertEqual(job.status,'failed')
+        self.assertEqual(job.status,'orphaned')
 
     def test_worker_rejects_key_changed_after_job_creation(self):
         job=self.job()
