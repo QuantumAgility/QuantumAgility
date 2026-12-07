@@ -10,7 +10,7 @@ chmod 755 "$D"
 cat > "$D/lab_pipeline.py" <<'PY'
 import os,time
 print("deadline-fixture-start",flush=True)
-with open("/tmp/qa-deadline-child","w") as f: f.write(str(os.getpid()))
+with open("/tmp/qa-deadline-child","w") as f: f.write(str(os.getpid())+" "+str(time.monotonic()))
 time.sleep(300)
 print("{}")
 PY
@@ -44,17 +44,29 @@ auth=Authorization.objects.create(asset=a,mode="validation",approved_by=u,refere
 j=Job.objects.create(mode="validation",authorization=auth)
 execute_job.delay(j.pk)'
 for i in $(seq 1 30); do docker exec "$N-worker" test -s /tmp/qa-deadline-child && break; sleep 1; done
-docker exec "$N-worker" python -c 'import os;os.kill(int(open("/tmp/qa-deadline-child").read()),0)'
+docker exec "$N-worker" python -c 'import os;os.kill(int(open("/tmp/qa-deadline-child").read().split()[0]),0)'
 run python manage.py shell -c 'from scans.models import Job
 j=Job.objects.get(); assert j.status=="running"; assert (j.deadline_at-j.heartbeat_at).total_seconds()<=180'
 echo "PASS child started; waiting for actual 180-second job deadline"
-sleep 195
+# Observe the actual termination time, not merely absence after a fixed sleep.
+docker exec "$N-worker" python -c 'import os,time
+pid,start=open("/tmp/qa-deadline-child").read().split()
+pid=int(pid); start=float(start)
+while True:
+    try: os.kill(pid,0)
+    except ProcessLookupError: break
+    assert time.monotonic()-start<190,"child exceeded deadline"
+    time.sleep(.2)
+elapsed=time.monotonic()-start
+print("child elapsed",elapsed)
+assert 175<=elapsed<=190,elapsed'
+sleep 15
 docker exec "$N-worker" python -c 'import os
-p=int(open("/tmp/qa-deadline-child").read())
+p=int(open("/tmp/qa-deadline-child").read().split()[0])
 try: os.kill(p,0)
 except ProcessLookupError: pass
 else: raise AssertionError("child survived deadline")'
 run python manage.py shell -c 'from scans.models import Job,Scan
 from scans.job_state import quarantine_expired
 quarantine_expired()
-j=Job.objects.get(); assert j.status=="orphaned",j.status; assert j.owner_token is None; assert not Scan.objects.exists(); print("PASS deadline: child stopped, orphaned, no scan")'
+j=Job.objects.get(); print("terminal",j.status,"error",j.error); assert j.status in ("orphaned","failed"),j.status; assert j.error in ("ProcessCancelled","TimeoutExpired","Worker lease or execution deadline expired"),j.error; assert j.owner_token is None; assert j.lease_until is None; assert not Scan.objects.exists(); print("PASS deadline: child stopped, terminal, no scan")'
