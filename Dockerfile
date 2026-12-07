@@ -62,6 +62,10 @@ RUN mkdir -p /app/staticfiles && chown -R 65534:65534 /app/staticfiles
 USER 65534:65534
 
 FROM base AS runtime
+# Gunicorn hiçbir eşi forwarder saymaz: varsayılan (127.0.0.1,::1) loopback'ten gelen X-Forwarded-Proto ile
+# wsgi.url_scheme'i https yapar ve Django başlık yokken buna döner. Proxy güveni yalnızca Django'daki
+# TrustedProxyHeaders + QA_TRUSTED_PROXY_IPS ile verilir (docs/trusted-proxy-security.md).
+ENV FORWARDED_ALLOW_IPS=""
 # Kaynak kod ve manifest root'a aittir; uygulama kullanıcısı (65534) bunları değiştiremez
 COPY --from=source /runtime /app
 COPY --from=manifest /opt/qa-build/runtime.json /app/BUILD-MANIFEST.json

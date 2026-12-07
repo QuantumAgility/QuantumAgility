@@ -58,6 +58,10 @@ PY
 chmod 644 "$W/client.py"
 docker run --rm --network "$N-front" -v "$W:/fixture:ro" "$APP" python /fixture/client.py
 docker run --rm --network "$N-back" "$APP" python -c "import http.client;c=http.client.HTTPConnection('$N-web',8000,timeout=5);c.request('GET','/proxy-fixture/',headers={'Host':'qa.test','X-Forwarded-For':'192.0.2.99','X-Forwarded-Proto':'https'});r=c.getresponse();assert r.status==301,r.status;print('PASS backend spoof cannot bypass HTTPS redirect')"
+# Gunicorn, kendi forwarded_allow_ips listesindeki (varsayılan loopback) eşlerden gelen X-Forwarded-Proto ile
+# wsgi.url_scheme'i https yapar; Django başlık yokken bu değere döner. Web container'ının içinden loopback ile
+# sahte başlık HTTPS sayılmamalı (yönlendirme 301 kalmalı).
+docker exec "$N-web" python -c "import http.client;c=http.client.HTTPConnection('127.0.0.1',8000,timeout=5);c.request('GET','/proxy-fixture/',headers={'Host':'qa.test','X-Forwarded-Proto':'https','X-Forwarded-Ssl':'on','X-Forwarded-Protocol':'ssl'});r=c.getresponse();assert r.status==301,r.status;print('PASS loopback spoof inside the web container cannot gain HTTPS (gunicorn trusts no forwarder)')"
 docker run --rm --network "$N-back" "${ENV[@]}" "$APP" python manage.py shell -c "from scans.security_events import SecurityEvent; from axes.models import AccessAttempt; a=SecurityEvent.objects.filter(event='login',actor='proxy-test').last(); assert a and a.ip and not a.ip.startswith('192.0.2.'),a; q=AccessAttempt.objects.filter(username='proxy-test'); assert q.count()==1 and q.first().failures_since_start>=5,list(q.values()); assert q.first().ip_address==a.ip; print('PASS audit and Axes share verified IP')"
 # No published ports and proxy has only frontend membership.
 python3 -c 'import json,sys; a,b=json.load(sys.stdin); assert not a["HostConfig"]["PortBindings"] and not b["HostConfig"]["PortBindings"]; assert len(b["NetworkSettings"]["Networks"])==1; print("PASS isolated topology")' < <(docker inspect "$N-web" "$N-proxy")

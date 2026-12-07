@@ -33,6 +33,10 @@ for module in ("scanner", "lab_pipeline", "evidence_bundle", "pq_signing", "key_
     except Exception as exc:
         problems.append(f"import {module}: {type(exc).__name__}: {exc}")
 if not os.path.exists("/usr/local/bin/go-probe"): problems.append("go-probe missing")
+# Gunicorn forwarder güveni kapalı (proxy güveni yalnızca Django middleware içinde)
+if os.environ.get("FORWARDED_ALLOW_IPS", None) != "": problems.append("FORWARDED_ALLOW_IPS must be empty in the runtime image")
+from gunicorn.config import Config as _GC
+if _GC().forwarded_allow_ips: problems.append(f"gunicorn trusts forwarders: {_GC().forwarded_allow_ips}")
 # Uygulama kullanıcısı kaynak kodu, manifest dosyasını, bağımlılıkları ve araçları değiştirememeli
 if os.getuid() != 65534: problems.append(f"runtime user is uid {os.getuid()}, expected 65534")
 for path in ("/app/scanner.py", "/app/BUILD-MANIFEST.json", "/app/scans/tasks.py", "/app/quantumweb/settings.py",
