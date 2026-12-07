@@ -10,7 +10,7 @@
   <h1>{% block title %}{% if wizard.steps.current == "token" %}Two-factor authentication{% elif wizard.steps.current == "backup" %}Recovery code{% else %}Sign in{% endif %}{% endblock %}</h1>
 
   {% if wizard.steps.current == 'auth' %}
-    <p>{% blocktrans %}Enter your credentials.{% endblocktrans %}</p>
+    <p>{% blocktrans %}Enter your username or email address and password.{% endblocktrans %}</p>
   {% elif wizard.steps.current == 'token' %}
     <p>Enter the six-digit code from your authenticator app.</p>
   {% elif wizard.steps.current == 'backup' %}

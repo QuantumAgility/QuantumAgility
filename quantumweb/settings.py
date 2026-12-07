@@ -80,7 +80,7 @@ if QA_HTTPS:
 # Database-backed password throttling; OTP devices retain their own throttling.
 from datetime import timedelta
 INSTALLED_APPS += ['axes']
-AUTHENTICATION_BACKENDS = ['axes.backends.AxesStandaloneBackend', 'django.contrib.auth.backends.ModelBackend']
+AUTHENTICATION_BACKENDS = ['axes.backends.AxesStandaloneBackend', 'quantumweb.authentication.UsernameEmailBackend']
 MIDDLEWARE += ['axes.middleware.AxesMiddleware']
 AXES_FAILURE_LIMIT = 5
 AXES_COOLOFF_TIME = timedelta(minutes=15)
@@ -96,3 +96,4 @@ QA_ACTIVE_SCANNER = os.getenv("QA_ACTIVE_SCANNER") == "1"
 QA_SCANNER_WORKER = os.getenv("QA_SCANNER_WORKER") == "1"
 # Managed active scanner için ağ politikası dosyası (netpolicy.py); boşsa remote tarama fail-closed
 QA_NETWORK_POLICY = os.getenv("QA_NETWORK_POLICY", "").strip()
+AXES_USERNAME_CALLABLE = 'quantumweb.authentication.axes_username'
