@@ -151,7 +151,13 @@ new_app() { # <url-file> [scanner-url-file] -- komut
   docker run --rm --network "$N" "${HARD[@]}" "${DBENV[@]}" "${m[@]}" "${OPS[@]}" "$NEW" "$@"
 }
 docker run --rm --network "$N" "${HARD[@]}" "${DBENV[@]}" -e QA_BROKER_DISABLED=1 "$NEW" python manage.py migrate -v 1 > "$W/migrate-new.log" 2>&1
-expect "v0.18.2 migrate: no schema change (same head as v0.18.1)" grep -q "No migrations to apply" "$W/migrate-new.log"
+if grep -q "No migrations to apply" "$W/migrate-new.log"; then
+  SCHEMA_CHANGED=0
+else
+  SCHEMA_CHANGED=1
+fi
+docker run --rm --network "$N" "${HARD[@]}" "${DBENV[@]}" -e QA_BROKER_DISABLED=1 "$NEW" python manage.py migrate --check || exit 1
+ok "new schema migrations complete"
 WORKER=(celery -A quantumweb worker --concurrency=1 --loglevel=INFO --without-mingle --without-gossip --without-heartbeat)
 docker run -d --name "$N-newworker" --network "$N" "${HARD[@]}" "${DBENV[@]}" -e QA_BROKER_URL_FILE=/run/secrets/broker-url \
   -v "$S/broker-lab-worker.url:/run/secrets/broker-url:ro" "$NEW" "${WORKER[@]}" -Q celery >/dev/null
@@ -215,6 +221,11 @@ grep -q '"safe": true' <<<"$FINAL_ROLLBACK" || exit 1
 docker stop -t 30 "$N-redis-new" "$N-rscan" >/dev/null
 voldigest "$N-redis" > "$W/old-volume-before-rollback.txt"
 expect "old \`redis\` volume untouched during the upgrade (file digests identical to backup time)" diff -q "$OUT/11b-old-volume-files-at-backup.txt" "$W/old-volume-before-rollback.txt"
+if [ "$SCHEMA_CHANGED" = 1 ]; then
+  docker run --rm --network "$N" "${HARD[@]}" "${DBENV[@]}" -e QA_BROKER_DISABLED=1 "$NEW" python manage.py migrate scans 0011 --noinput > "$W/migrate-rollback.log" 2>&1 || { mask < "$W/migrate-rollback.log" | tail -20; exit 1; }
+  old_app python manage.py migrate --check || exit 1
+  ok "schema reversed to old migration head"
+fi
 old_redis 2 "$N-redis"
 old_worker 2; expect "old worker ready again with the original credentials" ready "$N-oldworker2"
 old_app python /rehearsal/broker_steps.py lab_job > "$W/rollback-job.log" 2>&1
@@ -222,7 +233,7 @@ expect "old worker processes a new synthetic lab job after rollback" grep -q '"s
 RB=$(summary <"$W/rollback-job.log"); echo "$RB" > "$OUT/16-after-rollback-summary.json"
 expect "evidence identical and verifiable before and after rollback" python3 -c '
 import json,sys; a,b=json.loads(sys.argv[1]),json.loads(sys.argv[2])
-sys.exit(not(b["evidence"][:len(a["evidence"])]==a["evidence"] and len(b["evidence"])==len(a["evidence"])+1 and all(e["verify"] for e in b["evidence"]) and b["jobs"][:len(a["jobs"])]==a["jobs"] and a["migration_head"]==b["migration_head"]))' "${NEWSTATE:-null}" "${RB:-null}"
+sys.exit(not(b["evidence"][:len(a["evidence"])]==a["evidence"] and len(b["evidence"])==len(a["evidence"])+1 and all(e["verify"] for e in b["evidence"]) and b["jobs"][:len(a["jobs"])]==a["jobs"] and json.loads(sys.argv[3])["migration_head"]==b["migration_head"]))' "${NEWSTATE:-null}" "${RB:-null}" "${SEED:-null}"
 docker stop -t 30 "$N-oldworker2" "$N-redis-old2" >/dev/null
 
 log "== H. independent backup restoration"
