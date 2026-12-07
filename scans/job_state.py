@@ -40,13 +40,16 @@ def transition(job_id, expected, target, *, scan=None, error="", token=None):
     if expected == RUNNING:
         qs = owned(job_id, token)
         fields.update(owner_token=None, lease_until=None)
-    return qs.update(**fields) == 1
+    with transaction.atomic():
+        if not Job.objects.select_for_update().filter(pk=job_id).exists():
+            return False
+        return qs.update(**fields) == 1
 
 def lock_running(job_id, token):
     from .jobs import Job
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError("job lock requires transaction")
-    if not owned(job_id, token).select_for_update().exists():
+    if not Job.objects.select_for_update().filter(pk=job_id).exists() or not owned(job_id, token).exists():
         raise JobStateConflict("job no longer running")
 
 def claim_job(job_id):
@@ -66,7 +69,11 @@ def owned(job_id, token):
                               lease_until__gt=Now(), deadline_at__gt=Now())
 
 def renew(job_id, token):
-    return owned(job_id, token).update(heartbeat_at=Now(), lease_until=Least(Now()+LEASE, "deadline_at")) == 1
+    from .jobs import Job
+    with transaction.atomic():
+        if not Job.objects.select_for_update().filter(pk=job_id).exists():
+            return False
+        return owned(job_id, token).update(heartbeat_at=Now(), lease_until=Least(Now()+LEASE, "deadline_at")) == 1
 
 def expired_jobs():
     from .jobs import Job
