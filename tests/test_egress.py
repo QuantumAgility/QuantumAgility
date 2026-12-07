@@ -513,8 +513,14 @@ class HelperTests(HelperBase):
             return original(runner, args, *a, **kw)
         from unittest.mock import patch
         self.request(kind="release", nonce=nonce)
+        self.request(job_id=102)
         with patch.object(self.runner.__class__, "__call__", fail_list):
-            self.helper.sync()
+            self.assertFalse(self.helper.sync())
+            self.assertEqual(self.ack(102)["code"], "cleanup_unverified")
+            self.assertEqual(self.helper.load_cleanup(), {("9.9.9.9", 443)})
+            with open(os.path.join(self.c.status, "status.json")) as f:
+                status = json.load(f)
+            self.assertFalse(status["host_table"] or status["netns_table"])
         self.assertEqual(self.ack(kind="release")["code"], "cleanup_unverified")
         self.assertEqual(self.helper.load_grants(), {})
 
@@ -530,7 +536,12 @@ class HelperTests(HelperBase):
                 self.helper.sync()
         self.assertEqual(self.helper.load_grants(), {})
         restarted = qh.Helper(self.c, self.runner, now=lambda: self.now)
-        restarted.sync()
+        self.assertEqual(restarted.load_cleanup(), {("9.9.9.9", 443)})
+        self.assertTrue(restarted.sync())
+        self.assertEqual(restarted.load_cleanup(), set())
+        calls = [a for a, _ in self.runner.calls if "conntrack" in a and "-L" in a]
+        self.assertTrue(calls)
+        self.assertTrue(all(a[a.index("-s")+1] == str(self.runner.policy.probe_ip) for a in calls))
         self.assertEqual(self.runner.elements("host", "quantumagility"), {})
         self.assertEqual(self.runner.elements("netns", "qa_netns"), {})
 

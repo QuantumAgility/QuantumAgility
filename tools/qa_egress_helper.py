@@ -298,6 +298,9 @@ class Helper:
                     self.nft(render_elements(table, [(ipaddress.IPv4Address(ip), port, 1)], delete=True), target)
                 except Exception:
                     clean = False
+        for table, target in layers:
+            present = self.set_elements(table, target)
+            clean = clean and present is not None and not (present - active)
         return clean
 
     def table_ok(self, family_table, baseline_name, pid=None):
@@ -437,24 +440,52 @@ class Helper:
         g = grants.get(req["job_id"])
         if not g or g["nonce"] != req["nonce"] or g["ip"] != req["ip"] or g["port"] != req["port"]:
             raise EgressError("unknown_grant")
-        del grants[req["job_id"]]
-        # Persist revocation before touching the kernel: restart must never restore it.
-        self.save_grants(grants)
         pair = (g["ip"], g["port"])
-        if any((o["ip"], o["port"]) == pair for o in grants.values()):
+        if any(j != req["job_id"] and (o["ip"], o["port"]) == pair for j, o in grants.items()):
             raise EgressError("shared_grant")
-        self.remove_elements([(ipaddress.IPv4Address(g["ip"]), g["port"])], pid)
-        if pid is None:
+        pending = self.load_cleanup()
+        pending.add(pair)
+        self.save_cleanup(pending)
+        del grants[req["job_id"]]
+        self.save_grants(grants)
+        if not self.finish_cleanup(pending, pid):
             raise EgressError("cleanup_unverified")
-        for table, target in ((f"inet {HOST_TABLE}", None), (f"inet {NETNS_TABLE}", pid)):
-            present = self.set_elements(table, target)
-            if present is None or pair in present:
-                raise EgressError("cleanup_unverified")
-            prefix = [] if target is None else ["nsenter", "--target", str(target), "--net", "--"]
-            result = self.run([*prefix, "conntrack", "-L", "-p", "tcp", "-d", pair[0],
-                               "--dport", str(pair[1])], check=False)
-            if result.returncode != 0 or result.stdout.strip():
-                raise EgressError("cleanup_unverified")
+
+    def load_cleanup(self):
+        try:
+            doc = load_json(read_bounded(self.state_file("cleanup.json"), 1 << 20, self.c.root_uid), "cleanup")
+        except FileNotFoundError:
+            return set()
+        if not isinstance(doc, dict) or set(doc) != {"pairs"} or not isinstance(doc["pairs"], list):
+            raise EgressError("invalid_cleanup")
+        pairs = set()
+        for row in doc["pairs"]:
+            if not isinstance(row, list) or len(row) != 2 or type(row[1]) is not int or not 1 <= row[1] <= 65535:
+                raise EgressError("invalid_cleanup")
+            pairs.add((str(canonical_ipv4(row[0], "cleanup ip")), row[1]))
+        return pairs
+
+    def save_cleanup(self, pending):
+        write_atomic(self.c.state, "cleanup.json", json.dumps({"pairs": sorted(pending)}).encode(), 0o600)
+
+    def finish_cleanup(self, pending, pid):
+        if not pending:
+            return True
+        if pid is None:
+            return False
+        for pair in sorted(pending):
+            self.remove_elements([(ipaddress.IPv4Address(pair[0]), pair[1])], pid)
+            for table, target in ((f"inet {HOST_TABLE}", None), (f"inet {NETNS_TABLE}", pid)):
+                present = self.set_elements(table, target)
+                if present is None or pair in present:
+                    return False
+                prefix = [] if target is None else ["nsenter", "--target", str(target), "--net", "--"]
+                result = self.run([*prefix, "conntrack", "-L", "-p", "tcp", "-s", str(self.policy().probe_ip),
+                                   "-d", pair[0], "--dport", str(pair[1])], check=False)
+                if result.returncode != 0 or result.stdout.strip():
+                    return False
+        self.save_cleanup(set())
+        return True
 
     def remove_elements(self, pairs, pid):
         """Elementleri iki katmandan da siler ve yalnızca ilgili akışların conntrack kayıtlarını temizler
@@ -468,7 +499,7 @@ class Helper:
                     pass
                 prefix = [] if target is None else ["nsenter", "--target", str(target), "--net", "--"]
                 try:
-                    self.run([*prefix, "conntrack", "-D", "-p", "tcp", "-d", str(ip), "--dport", str(port)], check=False)
+                    self.run([*prefix, "conntrack", "-D", "-p", "tcp", "-s", str(self.policy().probe_ip), "-d", str(ip), "--dport", str(port)], check=False)
                 except Exception:
                     pass
 
@@ -476,7 +507,9 @@ class Helper:
     def init(self, policy=None):
         with self.locked():
             policy = policy or self.policy()
-            self.install(render_host_table(policy), f"inet {HOST_TABLE}", "host.baseline", self.load_grants())
+            pending = self.load_cleanup()
+            grants = {j: g for j, g in self.load_grants().items() if (g["ip"], g["port"]) not in pending}
+            self.install(render_host_table(policy), f"inet {HOST_TABLE}", "host.baseline", grants)
 
     def sync(self):
         """Tek uzlaştırma turu. Politika okunamazsa bütün izinler kapatılır."""
@@ -487,6 +520,10 @@ class Helper:
                 self.close_all()
                 raise
             grants = self.load_grants()
+            pending = self.load_cleanup()
+            if pending:
+                grants = {j: g for j, g in grants.items() if (g["ip"], g["port"]) not in pending}
+                self.save_grants(grants)
             now = int(self.now())
             crashed = [j for j, g in grants.items() if not g.get("applied", True)]
             pid = None
@@ -527,14 +564,15 @@ class Helper:
             # Çökmüş grant (yazıldı, uygulanmadı/ack verilmedi): kayıt atılır; kalan elementleri uzlaştırma siler
             for job_id in crashed:
                 grants.pop(job_id, None)
-            elements_clean = self.reconcile_elements(grants, pid, now)
+            elements_clean = self.reconcile_elements(grants, pid, now) and self.finish_cleanup(pending, pid)
             if host_ok and netns_ok and elements_clean:
                 self.process_requests(policy, approvals, pid, grants)
             else:
                 self.reject_pending("enforcement_unavailable")
             self.save_grants(grants)
             self.prune_acks(now)
-            self.write_status(policy, host_ok, netns_ok, pid)
+            elements_clean = elements_clean and not self.load_cleanup()
+            self.write_status(policy, host_ok and elements_clean, netns_ok and elements_clean, pid)
             return host_ok and netns_ok and elements_clean
 
     def process_requests(self, policy, approvals, pid, grants):
@@ -553,6 +591,8 @@ class Helper:
                     req = self.parse_request(name, dfd)
                     nonce = req["nonce"]
                     if kind == "grant":
+                        if self.load_cleanup():
+                            raise EgressError("cleanup_unverified")
                         host = host or self.host_state()
                         expires = self.grant(req, policy, approvals, host, pid, grants)
                         self.ack(job_id, kind, nonce, "granted", ip=req["ip"], port=req["port"], expires_at=expires)
