@@ -1066,16 +1066,16 @@ def t15_16():
     clear_approvals()
 
 
-def stream_test(tid, title, mid_action, expected, wait_expiry=False):
+def stream_test(tid, title, mid_action, expected, wait_expiry=False, other_ip="44.31.0.11"):
     pid = probe_pid()
     clear_approvals()
     ap = approve("44.31.0.10", 443, f"LAB-{tid}")
     g = worker_grant("44.31.0.10", 443)
     # Başka bir akış (başka proje → 44.31.0.11) conntrack kapsamı kontrolü için açık tutulur
-    other = stream_start(cpid(OTHER, "ocli"), "44.31.0.11", 443, 50)
+    other = stream_start(cpid(OTHER, "ocli"), other_ip, 443, 50)
     p = stream_start(pid, "44.31.0.10", 443, 50 if wait_expiry else 25)
     time.sleep(6)
-    ct_before = sh(["conntrack", "-L", "-p", "tcp", "--dport", "443"], check=False).stdout.count("44.31.0.11")
+    ct_before = sh(["conntrack", "-L", "-p", "tcp", "--dport", "443"], check=False).stdout.count(other_ip)
     t_action = time.time()
     info = mid_action(ap, g, pid) if mid_action else {}
     if wait_expiry:
@@ -1083,7 +1083,7 @@ def stream_test(tid, title, mid_action, expected, wait_expiry=False):
     s0 = snap(pid)
     r = stream_end(p)
     s1 = snap(pid)
-    ct_after = sh(["conntrack", "-L", "-p", "tcp", "--dport", "443"], check=False).stdout.count("44.31.0.11")
+    ct_after = sh(["conntrack", "-L", "-p", "tcp", "--dport", "443"], check=False).stdout.count(other_ip)
     o = stream_end(other)
     last_ok = max(r["ok"]) if r["ok"] else None
     stopped = last_ok is not None and last_ok <= t_action + 1.5 and any(t > t_action + 1.5 for t in r["fail"])
@@ -1112,6 +1112,16 @@ def t18():
     stream_test("T18", "Revocation during an active scan stops traffic; scoped conntrack delete only", revoke,
                 "after revoke both sets empty and the flow stops within ~1.5 s; the unrelated flow (other project, "
                 "44.31.0.11:443) keeps working and its conntrack entry survives")
+
+
+def t18_same():
+    def revoke(ap, g, pid):
+        p = helper("revoke", "--id", ap["id"])
+        assert p.returncode == 0
+        return {"revoke_rc": p.returncode}
+    stream_test("T18same", "Same destination independent flow survives revoke", revoke,
+                "probe flow stops; other project flow to identical IP and port survives",
+                other_ip="44.31.0.10")
 
 
 def t19():
@@ -1520,7 +1530,7 @@ def t31():
 TESTS = {"T2": t2, "T2b": t2_e2e, "T3": t3, "T4": t4, "T5": t5, "T6": t6, "T7": t7, "T8": t8,
          "T10": lambda: t10_26("T10", "One host rule deleted: namespace layer still denies; helper detects digest change",
                                lambda r: r.get("comment") == "default deny"),
-         "T11": t11_30, "T12": t12, "T13": t13, "T15": t15_16, "T17": t17, "T18": t18, "T19": t19, "T20": t20,
+         "T11": t11_30, "T12": t12, "T13": t13, "T15": t15_16, "T17": t17, "T18": t18, "T18same": t18_same, "T19": t19, "T20": t20,
          "T21": t21, "T22": t22, "T23": t23, "T24": t24, "T25": t25,
          "T26": lambda: t10_26("T26", "Host rule missing while namespace still denies: helper digest check flags it",
                                lambda r: "@never_v4" in json.dumps(r["expr"]) and '"ct"' not in json.dumps(r["expr"])),
