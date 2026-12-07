@@ -1565,6 +1565,7 @@ def main():
         teardown()
     fails = [r["id"] for r in RESULTS if r["result"] != "PASS"]
     print(json.dumps({"ran": [r["id"] for r in RESULTS], "failed": fails}))
+    return int(bool(fails))
 
 
 def reboot_check_only():
@@ -1604,4 +1605,4 @@ def reboot_check_only():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
