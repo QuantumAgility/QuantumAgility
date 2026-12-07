@@ -12,3 +12,32 @@ class DSSETests(unittest.TestCase):
     def test_wrong_type(self):
         with self.assertRaises(SchemaError):
             verify_report({"payloadType":"other","payload":"","signatures":[]}, {"Ed25519":"x","ML-DSA-65":"y"})
+
+    @unittest.skipUnless(__import__("os").environ.get("QA_DSSE_REAL_TEST") == "1", "requires pinned OpenSSL 3.5 integration environment")
+    def test_real_dual_signatures(self):
+        import copy
+        import tempfile
+        from pathlib import Path
+        from evidence_bundle import crypto
+        from strict_json import strict_loads
+        from quantumagility.dsse import sign_report, ALGS
+        from evidence_errors import SignatureInvalid
+        report = strict_loads(Path("tests/fixtures/evidence/wire-report-synthetic.json").read_bytes())
+        with tempfile.TemporaryDirectory() as tmp:
+            keys, pubs = {}, {}
+            for alg in ALGS:
+                keys[alg] = Path(tmp)/alg
+                pubs[alg] = Path(tmp)/(alg+".pub")
+                crypto(["genpkey","-algorithm",alg,"-out",str(keys[alg])])
+                pubs[alg].write_bytes(crypto(["pkey","-in",str(keys[alg]),"-pubout"]))
+            envelope = sign_report(report, keys)
+            self.assertTrue(verify_report(envelope, pubs)["verified"])
+            bad = copy.deepcopy(envelope)
+            sig = bad["signatures"][0]["sig"]
+            bad["signatures"][0]["sig"] = ("A" if sig[0] != "A" else "B")+sig[1:]
+            with self.assertRaises(SignatureInvalid):
+                verify_report(bad, pubs)
+            bad = copy.deepcopy(envelope)
+            bad["signatures"][1] = bad["signatures"][0]
+            with self.assertRaises(SchemaError):
+                verify_report(bad, pubs)

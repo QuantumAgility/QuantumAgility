@@ -33,6 +33,11 @@ def main(argv=None):
     v.add_argument("--pq")
     v.add_argument("--accept", choices=POLICIES, action="append")
     v.add_argument("--legacy", action="store_true")
+    for name in ("dsse-sign", "dsse-verify"):
+        d = sub.add_parser(name)
+        d.add_argument("file")
+        d.add_argument("--ed", required=True)
+        d.add_argument("--pq", required=True)
     a = parser.parse_args(argv)
     try:
         if a.command == "version":
@@ -44,6 +49,13 @@ def main(argv=None):
                           ssh_host_key=getattr(a, "ssh_host_key", None))
         elif a.command == "assess":
             result = assess_file(a.report)
+        elif a.command in ("dsse-sign", "dsse-verify"):
+            from .dsse import sign_report, verify_report
+            from evidence_bundle import read
+            from strict_json import strict_loads
+            doc = strict_loads(read(a.file))
+            keys = {"Ed25519": a.ed, "ML-DSA-65": a.pq}
+            result = sign_report(doc, keys) if a.command == "dsse-sign" else verify_report(doc, keys)
         elif a.legacy:
             if not a.ed or a.pq or a.accept:
                 raise ValueError("legacy verification requires only --ed")
