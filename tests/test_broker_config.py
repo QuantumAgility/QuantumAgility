@@ -236,6 +236,16 @@ class VerifyTests(unittest.TestCase):
             os.chmod(path, 0o444)
             self.assertTrue(rs.verify(self.d))
 
+    def test_reused_credentials_even_with_matching_acl(self):
+        import hashlib
+        password = "a" * 64
+        for user in ("qa-web", "qa-lab-worker"):
+            name = rs.URL_FILES[("redis", user)]
+            self.rewrite(name, lambda _: rs.broker_url("redis", user, password) + "\n")
+        digest = hashlib.sha256(password.encode()).hexdigest()
+        self.rewrite("redis-lab.acl", lambda _: rs.acl_text("redis", {"qa-web": digest, "qa-lab-worker": digest}))
+        self.assertTrue(any("credential reused" in p for p in rs.verify(self.d)))
+
 
 if __name__ == "__main__":
     unittest.main()

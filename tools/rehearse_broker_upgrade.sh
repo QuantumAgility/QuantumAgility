@@ -208,7 +208,11 @@ NEWSTATE=$(new_app broker-lab-web.url broker-scanner-web.url -- python /rehearsa
 log "== G. rollback to v0.18.1 (original password, untouched original volume)"
 for _ in $(seq 30); do new_app broker-lab-worker.url -- python /ops/broker_upgrade_check.py --queues celery 2>&1 | grep -q '"safe": true' && break; sleep 2; done
 expect "pre-rollback check on the new broker: drained" bash -c "$(declare -f new_app); $(declare -p N HARD DBENV S OPS NEW); new_app broker-lab-worker.url -- python /ops/broker_upgrade_check.py --queues celery 2>&1 | grep -q '\"safe\": true'"
-docker stop -t 30 "$N-newworker" "$N-redis-new" "$N-rscan" >/dev/null
+docker stop -t 30 "$N-newworker" >/dev/null
+FINAL_ROLLBACK=$(new_app broker-lab-worker.url -- python /ops/broker_upgrade_check.py --queues celery 2>&1 | grep '^UPGRADE_CHECK')
+expect "final rollback drain after worker shutdown" grep -q '"safe": true' <<<"$FINAL_ROLLBACK"
+grep -q '"safe": true' <<<"$FINAL_ROLLBACK" || exit 1
+docker stop -t 30 "$N-redis-new" "$N-rscan" >/dev/null
 voldigest "$N-redis" > "$W/old-volume-before-rollback.txt"
 expect "old \`redis\` volume untouched during the upgrade (file digests identical to backup time)" diff -q "$OUT/11b-old-volume-files-at-backup.txt" "$W/old-volume-before-rollback.txt"
 old_redis 2 "$N-redis"
