@@ -8,6 +8,7 @@ import os
 import socket
 import stat
 import struct
+import sys
 import tempfile
 import threading
 import time
@@ -58,7 +59,7 @@ class RequestValidationTests(Fixtures):
     def test_tls_execute_uses_deadline(self):
         with patch("probe_service.tls_scan", return_value={}) as scan:
             report = execute(self.request, self.policy, deadline=123.0)
-        scan.assert_called_once_with("9.9.9.9", 443, server_name="fixture.example", deadline=123.0)
+        scan.assert_called_once_with("9.9.9.9", 443, server_name="fixture.example", deadline=123.0, cancel=None)
         self.assertEqual(report["network_policy"]["kernel_enforcement"], "not_verified")
 
     def test_invalid_requests(self):
@@ -321,6 +322,36 @@ class HandleTests(Fixtures):
         report = validate_response(self.request, reply, policy=self.policy, address_class="global")
         self.assertEqual(report["target"], "9.9.9.9")
 
+    def test_disconnect_cancels_live_probe_subprocess(self):
+        marker = os.path.join(self.tmp.name, "started")
+        code = "import os,time; open(" + repr(marker) + ", 'w').write(str(os.getpid())); time.sleep(30)"
+        a, b = socket.socketpair()
+        outcomes = []
+        def serve():
+            with b:
+                outcomes.append(handle(b, self.policy_path, self.journal, expected_peer=os.getuid()))
+        with patch("scanner.tls_client_args", return_value=([sys.executable, "-c", code], None)):
+            thread = threading.Thread(target=serve, daemon=True)
+            thread.start()
+            try:
+                send(a, self.request, 16384, time.monotonic()+2)
+                end = time.monotonic()+5
+                while not os.path.exists(marker) and time.monotonic()<end:
+                    time.sleep(.02)
+                with open(marker) as f:
+                    pid = int(f.read())
+                start = time.monotonic()
+                a.close()
+                thread.join(3)
+                self.assertFalse(thread.is_alive())
+                self.assertLess(time.monotonic()-start, 3)
+                self.assertEqual(outcomes, ["probe_internal"])
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(pid, 0)
+            finally:
+                a.close()
+                thread.join(5)
+
     def test_duplicate_request(self):
         self.assertEqual(self.exchange(request=self.request)[0], "ok")
         outcome, reply = self.exchange(request=self.request)
@@ -464,7 +495,7 @@ class DeadlineTests(unittest.TestCase):
 
     def test_tls_scan_respects_shared_deadline(self):
         calls = []
-        def fake(args, *, timeout, max_bytes, input=None, env=None, cwd=None):
+        def fake(args, *, timeout, max_bytes, input=None, env=None, cwd=None, cancel=None):
             calls.append(timeout)
             time.sleep(0.2)
             raise OSError("no fixture")
