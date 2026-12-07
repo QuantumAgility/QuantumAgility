@@ -1,0 +1,58 @@
+"""JSON stdout, diagnostics stderr, nonzero exit on rejected operations."""
+import argparse
+import json
+import sys
+from subprocess import SubprocessError
+from . import __version__
+from .core import scan, assess_file
+from evidence_bundle import verify as verify_legacy
+from pq_signing import verify, POLICIES
+from evidence_errors import VerifierFailure
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="quantumagility")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("version")
+    scans = sub.add_parser("scan").add_subparsers(dest="protocol", required=True)
+    for protocol, port in (("tls", 443), ("ssh", 22)):
+        p = scans.add_parser(protocol)
+        p.add_argument("--target", required=True, help="authorized pinned IPv4 address")
+        p.add_argument("--port", type=int, default=port)
+        p.add_argument("--network-policy", required=True)
+        p.add_argument("--authorized", action="store_true")
+        p.add_argument("--allow-private", action="store_true")
+        if protocol == "tls":
+            p.add_argument("--server-name")
+        else:
+            p.add_argument("--ssh-host-key", help="trusted OpenSSH public key text")
+    sub.add_parser("assess").add_argument("report")
+    v = sub.add_parser("verify")
+    v.add_argument("bundle")
+    v.add_argument("--ed")
+    v.add_argument("--pq")
+    v.add_argument("--accept", choices=POLICIES, action="append")
+    v.add_argument("--legacy", action="store_true")
+    a = parser.parse_args(argv)
+    try:
+        if a.command == "version":
+            result = {"version": __version__}
+        elif a.command == "scan":
+            result = scan(a.protocol, a.target, a.port, policy_path=a.network_policy,
+                          authorized=a.authorized, allow_private=a.allow_private,
+                          server_name=getattr(a, "server_name", None),
+                          ssh_host_key=getattr(a, "ssh_host_key", None))
+        elif a.command == "assess":
+            result = assess_file(a.report)
+        elif a.legacy:
+            if not a.ed or a.pq or a.accept:
+                raise ValueError("legacy verification requires only --ed")
+            result = verify_legacy(a.bundle, a.ed, allow_legacy=True)
+        else:
+            keys = {k: v for k, v in (("Ed25519", a.ed), ("ML-DSA-65", a.pq)) if v}
+            result = verify(a.bundle, keys, accepted_policies=frozenset(a.accept or ["dual-v1"]))
+        print(json.dumps(result, indent=2, allow_nan=False))
+        return 0
+    except (ValueError, OSError, RuntimeError, KeyError, TypeError, AttributeError, SubprocessError) as exc:
+        print(json.dumps({"error": type(exc).__name__}), file=sys.stderr)
+        return 3 if isinstance(exc, (VerifierFailure, OSError, SubprocessError)) else 2

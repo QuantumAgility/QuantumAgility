@@ -30,3 +30,8 @@ assurance-local
 
 # Deployment'a özel ağ politikası (gerçek altyapı subnet'leri)
 deploy/network-policy.json
+
+# Local Python package artifacts
+build/
+dist/
+**/*.egg-info

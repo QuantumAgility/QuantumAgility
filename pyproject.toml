@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quantumagility"
+version = "0.19.0.dev0"
+description = "Evidence-based post-quantum readiness analysis"
+requires-python = ">=3.12"
+dependencies = ["cryptography==51.0.1"]
+license = {text = "AGPL-3.0-only"}
+
+[project.scripts]
+quantumagility = "quantumagility.cli:main"
+
+[tool.setuptools]
+packages = ["quantumagility"]
+py-modules = ["scanner", "scanner_v01", "assessment", "boundedproc", "sni", "sshkeys", "netpolicy", "strict_json", "evidence_bundle", "evidence_errors", "pq_signing", "wire_verify", "validation_lab", "fire_drill"]
