@@ -68,15 +68,22 @@ def canonical(value):
     return json.dumps(value, allow_nan=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
-def receive(sock, limit, deadline):
+def receive(sock, limit, deadline, cancel=None):
     def read(n):
         data = bytearray()
         while len(data) < n:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("IPC deadline")
-            sock.settimeout(remaining)
-            chunk = sock.recv(min(n - len(data), 65536))
+            if cancel is not None and cancel():
+                raise InterruptedError("probe request cancelled")
+            sock.settimeout(min(remaining, 0.25) if cancel is not None else remaining)
+            try:
+                chunk = sock.recv(min(n - len(data), 65536))
+            except socket.timeout:
+                if cancel is None:
+                    raise
+                continue
             if not chunk:
                 raise ValueError("truncated frame")
             data.extend(chunk)
@@ -122,7 +129,7 @@ def check_socket_path(path, probe_uid):
 
 
 def request_probe(request, *, policy, address_class, path=SOCKET_PATH, timeout=WORKER_TIMEOUT_SECONDS,
-                  probe_uid=PROBE_UID):
+                  probe_uid=PROBE_UID, cancel=None):
     """Tek bir probe isteği gönderir ve doğrulanmış report döndürür; her sapma istisnadır."""
     if not isinstance(request, dict) or set(request) != REQUEST_FIELDS:
         raise ValueError("invalid probe request fields")
@@ -134,7 +141,7 @@ def request_probe(request, *, policy, address_class, path=SOCKET_PATH, timeout=W
         if peer_uid(sock) != probe_uid:
             raise PermissionError("unexpected probe peer")
         send(sock, request, MAX_REQUEST, deadline)
-        response = receive(sock, MAX_RESPONSE, deadline)
+        response = receive(sock, MAX_RESPONSE, deadline, cancel=cancel)
     return validate_response(request, response, policy=policy, address_class=address_class)
 
 

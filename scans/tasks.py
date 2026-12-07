@@ -99,7 +99,7 @@ def _execute_owned(job_id, token, lost, deadline):
                 # Yanıt, worker'ın kendi politika nesnesi ve adres kararıyla birebir doğrulanır (fail-closed)
                 if not owned(job_id, token).exists():
                     raise JobStateConflict("job ownership lost")
-                report=request_probe(request,policy=policy,address_class=decision.category,timeout=remaining(min(WORKER_TIMEOUT_SECONDS,expires_at-time.time())))
+                report=request_probe(request,policy=policy,address_class=decision.category,timeout=remaining(min(WORKER_TIMEOUT_SECONDS,expires_at-time.time())),cancel=lost.is_set)
             finally:
                 release_grant(job_id,target["ip"],target["port"],nonce)
         elif settings.QA_SCANNER_WORKER:

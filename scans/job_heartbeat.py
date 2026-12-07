@@ -20,7 +20,8 @@ def heartbeat(job_id, token):
                         return
                 except Exception:
                     logger.warning("job heartbeat failed for %s", job_id)
-                    connections.close_all()
+                    lost.set()
+                    return
         finally:
             connections.close_all()
     thread = Thread(target=loop, name="qa-job-heartbeat", daemon=True)

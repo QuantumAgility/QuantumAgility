@@ -120,15 +120,15 @@ def validate(request, policy):
     return decision, key
 
 
-def execute(request, policy, deadline=None):
+def execute(request, policy, deadline=None, cancel=None):
     decision, key = validate(request, policy)
     deadline = time.monotonic() + probe_budget() if deadline is None else deadline
     ip, port = request["ip"], request["port"]
     with known_hosts_file(ip, port, key) if key else nullcontext() as path:
         if key:
-            result = ssh_scan(ip, port, path, deadline=deadline)
+            result = ssh_scan(ip, port, path, deadline=deadline,cancel=cancel)
         else:
-            result = tls_scan(ip, port, server_name=request["server_name"], deadline=deadline)
+            result = tls_scan(ip, port, server_name=request["server_name"], deadline=deadline,cancel=cancel)
     return {"version": VERSION, "timestamp": datetime.now(timezone.utc).isoformat(),
             "mode": request["mode"], "target": ip, "execution_context": "managed",
             "network_policy": {**policy_record(policy), "address_class": decision.category,
@@ -258,7 +258,7 @@ def handle(conn, policy_path, journal, *, expected_peer=WORKER_UID):
         journal.claim(job_id)
         deadline = time.monotonic() + probe_budget()
         try:
-            report = execute(request, policy, deadline)
+            report = execute(request, policy, deadline, cancel=lambda: peer_closed(conn))
         except Exception:
             raise RequestRejected("probe_internal") from None
         response = {"job_id": job_id, "context": context_of(request), "report": report}
