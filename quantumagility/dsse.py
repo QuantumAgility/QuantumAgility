@@ -9,6 +9,7 @@ from strict_json import strict_loads
 
 TYPE = "application/vnd.quantumagility.wire-report.v1+json"
 CAPTURE_TYPE = "application/vnd.quantumagility.capture.v1+json"
+CBOM_TYPE = "application/vnd.quantumagility.cbom.v1+json"
 ALGS = ("Ed25519", "ML-DSA-65")
 LIMIT = 5 * 1024 * 1024
 
@@ -25,7 +26,11 @@ def _sign(report, keys, payload_type):
     raw = canonical(report)
     if len(raw) > LIMIT:
         raise SchemaError("payload too large")
-    replay(strict_loads(raw) if payload_type == TYPE else strict_loads(raw)["report"])
+    payload = strict_loads(raw)
+    if payload_type == CBOM_TYPE:
+        _check_cbom(payload)
+    else:
+        replay(payload if payload_type == TYPE else payload["report"])
     signatures = []
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
@@ -54,11 +59,11 @@ def capture_and_sign(collector, keys):
     return _sign({"schema": "qa-capture-1", "started": started,
                   "completed": completed, "report": report}, keys, CAPTURE_TYPE)
 
-def verify_report(envelope, keys, *, require_capture=False):
+def _verify(envelope, keys, allowed_types):
     if set(keys) != set(ALGS):
         raise SignerError("both trusted public keys required")
     doc = require_fields(envelope, {"payloadType": str, "payload": str, "signatures": list}, "DSSE", exact=True)
-    if doc["payloadType"] not in ((CAPTURE_TYPE,) if require_capture else (TYPE, CAPTURE_TYPE)) or len(doc["signatures"]) != 2 or len(doc["payload"]) > 4*((LIMIT+2)//3):
+    if doc["payloadType"] not in allowed_types or len(doc["signatures"]) != 2 or len(doc["payload"]) > 4*((LIMIT+2)//3):
         raise SchemaError("unexpected DSSE type or size")
     raw = b64field(doc["payload"], "payload")
     if len(raw) > LIMIT:
@@ -76,7 +81,11 @@ def verify_report(envelope, keys, *, require_capture=False):
         if fingerprint not in signatures:
             raise SignerError("missing trusted signature")
         openssl_verify(der, alg, pae(doc["payloadType"], raw), signatures[fingerprint])
-    payload = strict_loads(raw)
+    return strict_loads(raw)
+
+def verify_report(envelope, keys, *, require_capture=False):
+    payload = _verify(envelope, keys, (CAPTURE_TYPE,) if require_capture else (TYPE, CAPTURE_TYPE))
+    doc = envelope
     capture = doc["payloadType"] == CAPTURE_TYPE
     if capture:
         from datetime import datetime
@@ -87,3 +96,20 @@ def verify_report(envelope, keys, *, require_capture=False):
     return {"verified": True, "algorithms": list(ALGS), "capture_claim": capture,
             "wire_replay": replay(payload["report"] if capture else payload),
             "scope": "signature and wire replay; not trusted capture time or operator identity"}
+
+
+def _check_cbom(payload):
+    from .cbom import inventory
+    require_fields(payload, {"report":dict,"inventory":dict}, "signed CBOM", exact=True)
+    if canonical(inventory(payload["report"])) != canonical(payload["inventory"]):
+        raise SchemaError("CBOM does not match source report")
+
+def sign_cbom(report, keys):
+    from .cbom import inventory
+    return _sign({"report":report,"inventory":inventory(report)}, keys, CBOM_TYPE)
+
+def verify_cbom(envelope, keys):
+    payload = _verify(envelope, keys, (CBOM_TYPE,))
+    _check_cbom(payload)
+    return {"verified":True,"algorithms":list(ALGS),"inventory":payload["inventory"],
+            "scope":"signature and inventory derivation verified; original scan authenticity not independently verified"}
