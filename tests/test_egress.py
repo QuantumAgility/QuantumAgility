@@ -442,8 +442,10 @@ class HelperTests(HelperBase):
         self.assertEqual(self.runner.elements("netns", "qa_netns"), {})
         conntrack = [a for a, _ in self.runner.calls if "conntrack" in a]
         self.assertTrue(conntrack)
+        self.assertTrue(any("-D" in a for a in conntrack))
+        self.assertTrue(any("-L" in a for a in conntrack))
         for args in conntrack:
-            self.assertIn("-D", args)
+            self.assertEqual(args[args.index("-s") + 1], str(self.runner.policy.probe_ip))
             self.assertEqual(args[args.index("-d") + 1], "9.9.9.9")
             self.assertEqual(args[args.index("--dport") + 1], "443")
             self.assertNotIn("-F", args)
@@ -713,11 +715,14 @@ class PartialFailureTests(HelperBase):
         self.helper.sync(); self.approve(aid="a-7")
         self.grant_once()
         self.runner.fail.add("delete-host")
-        self.helper.revoke("a-7")
+        with self.assertRaisesRegex(ep.EgressError, "cleanup_unverified"):
+            self.helper.revoke("a-7")
+        self.assertEqual(self.helper.load_cleanup(), {("9.9.9.9", 443)})
         self.assertEqual(self.runner.elements("netns", "qa_netns"), {})
         self.assertEqual(self.runner.elements("host", "quantumagility"), {("9.9.9.9", 443): 180})
         self.runner.fail.discard("delete-host")
-        self.helper.sync()
+        self.assertTrue(self.helper.sync())
+        self.assertEqual(self.helper.load_cleanup(), set())
         self.assertEqual(self.runner.elements("host", "quantumagility"), {})
 
     def test_tampered_approvals_close_everything(self):

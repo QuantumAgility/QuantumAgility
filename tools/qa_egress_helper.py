@@ -408,6 +408,8 @@ class Helper:
         ip, port = validate_target(req["ip"], req["port"], policy, host)
         if self.scan_bridge_members() != 1:
             raise EgressError("scan_bridge_not_exclusive")
+        if any((g["ip"], g["port"]) == (str(ip), port) for g in grants.values()):
+            raise EgressError("shared_grant")
         ttl = min(policy.job_ttl, approval["not_after"] - now)
         element = [(ip, port, ttl)]
         # Write-ahead: izin kaydı element kernel'e girmeden önce `applied: false` olarak diske yazılır; iki katman
@@ -425,12 +427,12 @@ class Helper:
             self.nft(render_elements(f"inet {NETNS_TABLE}", element), pid)
             self.nft(render_elements(f"inet {HOST_TABLE}", element))
         except Exception:
+            pending = self.load_cleanup()
+            pending.add((str(ip), port))
+            self.save_cleanup(pending)
             del grants[req["job_id"]]
-            self.remove_elements([(ip, port)], pid)
-            try:
-                self.save_grants(grants)
-            except OSError:
-                pass
+            self.save_grants(grants)
+            self.finish_cleanup(pending, pid)
             raise EgressError("apply_failed") from None
         grants[req["job_id"]]["applied"] = True
         self.save_grants(grants)
@@ -519,8 +521,13 @@ class Helper:
             except Exception:
                 self.close_all()
                 raise
-            grants = self.load_grants()
-            pending = self.load_cleanup()
+            try:
+                grants = self.load_grants()
+                pending = self.load_cleanup()
+            except Exception:
+                self.close_all()
+                self.write_status(policy, False, False, None)
+                raise
             if pending:
                 grants = {j: g for j, g in grants.items() if (g["ip"], g["port"]) not in pending}
                 self.save_grants(grants)
@@ -554,16 +561,13 @@ class Helper:
                     netns_ok = self.table_ok(f"inet {NETNS_TABLE}", "netns.baseline", pid)
                 except (RuntimeError, OSError, subprocess.SubprocessError):
                     netns_ok = False
-            # Süresi dolmuş veya onayı kaldırılmış izinler iki katmandan silinir
             valid_ids = {a["id"] for a in approvals if a["not_before"] <= now < a["not_after"]}
-            for job_id, g in list(grants.items()):
-                if g["expires_at"] <= now or g["approval"] not in valid_ids:
-                    del grants[job_id]
-                    if g["approval"] not in valid_ids:
-                        self.remove_elements([(ipaddress.IPv4Address(g["ip"]), g["port"])], pid)
-            # Çökmüş grant (yazıldı, uygulanmadı/ack verilmedi): kayıt atılır; kalan elementleri uzlaştırma siler
-            for job_id in crashed:
-                grants.pop(job_id, None)
+            retired = {j for j, g in grants.items() if j in crashed or g["expires_at"] <= now or g["approval"] not in valid_ids}
+            if retired:
+                pending.update((grants[j]["ip"], grants[j]["port"]) for j in retired)
+                self.save_cleanup(pending)
+                grants = {j: g for j, g in grants.items() if (g["ip"], g["port"]) not in pending}
+                self.save_grants(grants)
             elements_clean = self.reconcile_elements(grants, pid, now) and self.finish_cleanup(pending, pid)
             if host_ok and netns_ok and elements_clean:
                 self.process_requests(policy, approvals, pid, grants)
@@ -701,19 +705,21 @@ class Helper:
             keep = [a for a in approvals if a["id"] != approval_id]
             if len(keep) == len(approvals):
                 raise EgressError("unknown_approval")
-            self._write_approvals(keep)
             gone = [a for a in approvals if a["id"] == approval_id][0]
             try:
                 pid = self.netns_pid(policy)
             except EgressError:
                 pid = None
             grants = self.load_grants()
-            for job_id, g in list(grants.items()):
-                if g["approval"] == approval_id:
-                    del grants[job_id]
+            pending = self.load_cleanup()
+            pending.add((gone["ip"], gone["port"]))
+            self.save_cleanup(pending)
+            self._write_approvals(keep)
+            grants = {j: g for j, g in grants.items() if (g["ip"], g["port"]) not in pending}
             self.save_grants(grants)
-            # İptal anında: element iki katmandan silinir, ilgili akışların conntrack kaydı temizlenir
-            self.remove_elements([(ipaddress.IPv4Address(gone["ip"]), gone["port"])], pid)
+            if not self.finish_cleanup(pending, pid):
+                self.write_status(policy, False, False, pid)
+                raise EgressError("cleanup_unverified")
 
     def _write_approvals(self, approvals):
         doc = {"schema": APPROVALS_SCHEMA, "approvals": approvals}
