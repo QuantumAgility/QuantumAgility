@@ -518,6 +518,22 @@ class HelperTests(HelperBase):
         self.assertEqual(self.ack(kind="release")["code"], "cleanup_unverified")
         self.assertEqual(self.helper.load_grants(), {})
 
+    def test_release_crash_after_persist_never_restores_grant(self):
+        from unittest.mock import patch
+        self.helper.sync()
+        self.approve()
+        nonce = self.request()
+        self.helper.sync()
+        self.request(kind="release", nonce=nonce)
+        with patch.object(self.helper, "remove_elements", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.helper.sync()
+        self.assertEqual(self.helper.load_grants(), {})
+        restarted = qh.Helper(self.c, self.runner, now=lambda: self.now)
+        restarted.sync()
+        self.assertEqual(self.runner.elements("host", "quantumagility"), {})
+        self.assertEqual(self.runner.elements("netns", "qa_netns"), {})
+
     def test_release_closes_element_early(self):
         self.helper.sync()
         self.approve()
