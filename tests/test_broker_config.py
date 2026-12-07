@@ -218,6 +218,24 @@ class VerifyTests(unittest.TestCase):
         os.chmod(os.path.join(self.d, "broker-lab-web.url"), 0o644)
         self.assertTrue(rs.verify(self.d))
 
+    def test_unsafe_file_types_rejected_without_blocking(self):
+        path = os.path.join(self.d, "broker-lab-web.url")
+        os.unlink(path)
+        os.mkfifo(path, 0o444)
+        self.assertTrue(rs.verify(self.d))
+        os.unlink(path)
+        os.symlink("/dev/zero", path)
+        self.assertTrue(rs.verify(self.d))
+
+    def test_invalid_encoding_and_oversize(self):
+        path = os.path.join(self.d, "broker-lab-web.url")
+        for data in (b"\xff", b"x" * 4097):
+            os.chmod(path, 0o600)
+            with open(path, "wb") as f:
+                f.write(data)
+            os.chmod(path, 0o444)
+            self.assertTrue(rs.verify(self.d))
+
 
 if __name__ == "__main__":
     unittest.main()

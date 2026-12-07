@@ -64,6 +64,10 @@ log "== B. pending work is detected and the upgrade refused"
 check_old() { old_app python /ops/broker_upgrade_check.py --queues celery,scanner 2>&1 | grep '^UPGRADE_CHECK' | sed 's/^UPGRADE_CHECK //'; }
 expect "check: idle system is safe" bash -c "$(declare -f old_app check_old); $(declare -p N HARD DBENV OLDURL OPS OLD); check_old | grep -q '\"safe\": true'"
 docker stop -t 30 "$N-oldworker1" >/dev/null
+oldcli "$N-redis-old1" HSET unacked orphan-fixture synthetic >/dev/null
+ORPHAN=$(check_old)
+expect "check refuses: orphan hash without index" python3 -c 'import json,sys; c=json.loads(sys.argv[1]); assert c["safe"] is False and c["broker"]["unacked"]==0 and c["broker"]["unacked_hash"]==1' "$ORPHAN"
+oldcli "$N-redis-old1" HDEL unacked orphan-fixture >/dev/null
 old_app python /rehearsal/broker_steps.py enqueue_only >/dev/null 2>&1
 C1=$(check_old); echo "$C1" > "$OUT/02-check-queued.json"
 expect "check refuses: queued message and queued job" python3 -c 'import json,sys; c=json.loads(sys.argv[1]); sys.exit(not(c["safe"] is False and c["broker"]["queues"]["celery"]==1 and c["jobs"]["queued"]==1))' "${C1:-null}"
@@ -97,6 +101,9 @@ sys.exit(not(st.count("completed")==2 and st.count("failed")==1 and "queued" not
 
 log "== D. backup (PostgreSQL + Redis), old stack stopped"
 docker stop -t 30 "$N-oldworker1" >/dev/null
+FINAL_DRAIN=$(check_old)
+expect "final drain after worker shutdown" grep -q '"safe": true' <<<"$FINAL_DRAIN"
+grep -q '"safe": true' <<<"$FINAL_DRAIN" || exit 1
 docker exec "$N-db" pg_dump -U quantumagility -Fc quantumagility > "$B/db.dump"
 # Anahtar listesi worker durduktan sonra alınır (warm shutdown geçici bağlamaları siler)
 oldcli "$N-redis-old1" KEYS '*' | sort > "$W/redis-keys-at-backup.txt"; cp "$W/redis-keys-at-backup.txt" "$OUT/11-redis-keys-at-backup.txt"

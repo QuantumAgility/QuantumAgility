@@ -42,7 +42,7 @@ rollback is no longer wanted (separate decision).
 `tools/broker_upgrade_check.py` runs inside an application container with that
 container's own broker identity and prints one `UPGRADE_CHECK {json}` line (no
 URL, no password). It counts every priority sub-queue, the unacked ledger
-(`unacked_index`) and the `queued`/`running` jobs, and exits 1 unless all are
+(`unacked_index` and the `unacked` hash) and the `queued`/`running` jobs, and exits 1 unless all are
 zero. It is read-only.
 
 ```sh
@@ -75,7 +75,7 @@ If it refuses:
 
 Within the window of `DEPLOY-0.18.1.md` (web stopped first, drained, worker stopped):
 
-1. **Check**: the 0.18.1 check above passes; record the output in `$BACKUP`.
+1. **Check**: repeat the 0.18.1 check after stopping all producers and consumers; abort unless it passes; record the output in `$BACKUP`.
 2. **Back up**: database as before (`pg_dump -Fc`, `restore_check`). Redis:
    `SAVE` with the old password via `REDISCLI_AUTH` (never on the command line),
    stop `redis`, then archive the volume read-only into `$BACKUP` and record
@@ -98,7 +98,7 @@ Within the window of `DEPLOY-0.18.1.md` (web stopped first, drained, worker stop
 ## Rollback (broker part)
 
 1. Stop web; wait for the 0.18.2 check (worker identity) to pass; stop worker
-   and `redis` (0.18.2).
+   (0.18.2); repeat the check with producers and consumers stopped before stopping redis.
 2. Check out `v0.18.1`, tag the 0.18.1 image as `quantumagility:selfhost`,
    `scanner_off` with the 0.18.1 files.
 3. `$DC up -d --no-build redis`, then the remaining services: the 0.18.1

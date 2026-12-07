@@ -27,7 +27,7 @@ from kombu import Connection  # noqa: E402
 
 
 def broker_state(queues):
-    out = {"queues": {}, "unacked": None, "errors": []}
+    out = {"queues": {}, "unacked": None, "unacked_hash": None, "errors": []}
     with Connection(settings.CELERY_BROKER_URL, connect_timeout=5) as conn:
         channel = conn.default_channel
         client = channel.client
@@ -45,6 +45,10 @@ def broker_state(queues):
             out["unacked"] = len(client.zrange(channel.unacked_index_key, 0, -1))
         except Exception as exc:
             out["errors"].append(f"unacked: {type(exc).__name__}")
+        try:
+            out["unacked_hash"] = int(client.hlen(channel.unacked_key))
+        except Exception as exc:
+            out["errors"].append(f"unacked hash: {type(exc).__name__}")
     return out
 
 
@@ -53,12 +57,16 @@ def main():
     ap.add_argument("--queues", default="celery")
     ap.add_argument("--no-db", action="store_true", help="veritabanı sayımını atla (yalnızca broker)")
     args = ap.parse_args()
-    report = {"broker": broker_state([q for q in args.queues.split(",") if q])}
+    queues = args.queues.split(",")
+    if not queues or any(q not in {"celery", "scanner"} for q in queues) or len(set(queues)) != len(queues):
+        ap.error("expected distinct celery/scanner queue names")
+    report = {"broker": broker_state(queues)}
     if not args.no_db:
         from scans.models import Job
         report["jobs"] = {s: Job.objects.filter(status=s).count() for s in ("queued", "running")}
     b = report["broker"]
     pending = (b["errors"] or b["unacked"] is None or b["unacked"] > 0
+               or b["unacked_hash"] is None or b["unacked_hash"] > 0
                or any(v is None or v > 0 for v in b["queues"].values())
                or any(report.get("jobs", {}).values()))
     report["safe"] = not pending

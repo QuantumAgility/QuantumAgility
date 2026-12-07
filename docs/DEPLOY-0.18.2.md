@@ -44,7 +44,8 @@ on the day (read-only) — any overlap stops the deployment.
 ## Maintenance window
 
 3. Close admission (`$DC stop web`), drain until the 0.18.1 pending-work check
-   passes, stop `worker` (`no_scanner_container`).
+   passes, stop `worker` (`no_scanner_container`). Repeat the pending-work check
+   with all producers and consumers stopped; abort if it fails.
 4. Back up PostgreSQL (dump, checksum, `pg_restore --list`, `restore_check`)
    and Redis (`SAVE`, archive of the `redis` volume, checksums) — `upgrade-0.18.2.md` step 2.
 5. Check out the release commit in the production checkout
@@ -76,7 +77,8 @@ on the day (read-only) — any overlap stops the deployment.
 
 ## Rollback
 
-1. `$DC stop web`; 0.18.2 pending-work check passes; `$DC stop worker redis`.
+1. `$DC stop web`; 0.18.2 pending-work check passes; `$DC stop worker`; repeat the check
+   with all producers and consumers stopped, then stop redis only if it passes.
 2. Check out `v0.18.1`; `docker tag quantumagility:0.18.1 quantumagility:selfhost`;
    `scanner_off` with the 0.18.1 files.
 3. `$DC down --remove-orphans` (no `-v`): removes the 0.18.2 containers and

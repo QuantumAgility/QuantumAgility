@@ -37,7 +37,7 @@ PRODUCER = ("+llen", "+lpush", "+sadd")
 # Tüketici: BRPOP, unacked defteri (hash + sorted set + mutex), mutex bırakma Lua betiği, restore için
 # WATCH/MULTI/EXEC + LPUSH (kanal kapanınca ack edilmemiş mesaj kuyruğa döner)
 # (unacked_mutex bırakma betiği GET + DEL çağırır; betik içindeki komutlar da ACL'e tabidir)
-CONSUMER = ("+brpop", "+rpop", "+rpush", "+smembers", "+llen", "+lpush", "+sadd", "+hset", "+hget", "+hdel", "+zadd", "+zrem", "+zrange",
+CONSUMER = ("+brpop", "+rpop", "+rpush", "+smembers", "+llen", "+lpush", "+sadd", "+hset", "+hget", "+hlen", "+hdel", "+zadd", "+zrem", "+zrange",
             "+set", "+get", "+del", "+watch", "+unwatch", "+evalsha", "+script|load")
 
 
@@ -125,6 +125,19 @@ def generate(directory):
 URL_RE = re.compile(r"redis://([a-z-]+):([0-9a-f]{64})@([a-z-]+):6379/0")
 
 
+def read_verified_file(path, limit):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as f:
+        info = os.fstat(f.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o444):
+            raise ValueError("unsafe secret file")
+        data = f.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("oversized secret file")
+        return data.decode("ascii")
+
+
 def verify(directory):
     """Mevcut secret setini denetler: dosya güvenliği, URL'lerdeki kullanıcı/host ve ACL dosyasının bu
     sürümün kurallarıyla ve URL parolalarının SHA-256 özetleriyle birebir aynı olması. Sorun listesi
@@ -135,7 +148,8 @@ def verify(directory):
     except FileNotFoundError:
         return [f"{directory}: missing"]
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
-        problems.append("secret directory must be owned by the operator and mode 0700")
+        return ["secret directory must be owned by the operator and mode 0700"]
+    seen_hashes = set()
     for instance in INSTANCES:
         hashes = {}
         for (inst, user), name in URL_FILES.items():
@@ -143,13 +157,8 @@ def verify(directory):
                 continue
             path = os.path.join(directory, name)
             try:
-                info = os.lstat(path)
-                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1 \
-                        or stat.S_IMODE(info.st_mode) != 0o444:
-                    problems.append(f"{name}: unsafe file type, owner, link count or mode")
-                with open(path) as f:
-                    value = f.read(4097).strip()
-            except OSError:
+                value = read_verified_file(path, 4096).strip()
+            except (OSError, ValueError):
                 problems.append(f"{name}: unreadable")
                 continue
             m = URL_RE.fullmatch(value)
@@ -157,15 +166,13 @@ def verify(directory):
                 problems.append(f"{name}: not a broker URL for user {user} on {instance}")
                 continue
             hashes[user] = hashlib.sha256(m.group(2).encode()).hexdigest()
+            if hashes[user] in seen_hashes:
+                problems.append(f"{name}: credential reused across identities")
+            seen_hashes.add(hashes[user])
         acl = ACL_FILES[instance]
         try:
-            info = os.lstat(os.path.join(directory, acl))
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1 \
-                    or stat.S_IMODE(info.st_mode) != 0o444:
-                problems.append(f"{acl}: unsafe file type, owner, link count or mode")
-            with open(os.path.join(directory, acl)) as f:
-                current = f.read(65536)
-        except OSError:
+            current = read_verified_file(os.path.join(directory, acl), 65536)
+        except (OSError, ValueError):
             problems.append(f"{acl}: unreadable")
             continue
         if len(hashes) == 2 and current != acl_text(instance, hashes):
