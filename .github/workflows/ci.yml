@@ -35,6 +35,8 @@ jobs:
         run: |
           docker build -t qa-ci-ssh:${{ github.run_id }} --build-arg BASE=qa-ci:${{ github.run_id }} -f Dockerfile.sshtest .
           docker run --rm --network none qa-ci-ssh:${{ github.run_id }} python -m unittest discover -s tests -p "test_ssh_fixture.py" -v
+      - name: Installed standalone TLS and SSH integration
+        run: tools/ci_standalone_network.sh qa-ci:${{ github.run_id }} qa-ci-ssh:${{ github.run_id }}
       - name: Probe integration (real TLS/SSH over IPC, isolated fixture)
         run: |
           docker build -t qa-probe:${{ github.run_id }} -f Dockerfile.probe .

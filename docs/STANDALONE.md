@@ -1,4 +1,4 @@
-# Standalone core (0.19 development)
+# Standalone core (0.19)
 
 Linux, Python 3.12+, OpenSSL 3.5+ and recent OpenSSH (10 recommended).
 The Python package does not require Django, Redis, Celery or PostgreSQL.
@@ -8,7 +8,7 @@ Install from a trusted local wheel into a virtual environment:
 python -m venv .venv
 . .venv/bin/activate
 python -m pip install --require-hashes -r requirements.probe.lock
-python -m pip install --no-deps ./dist/quantumagility-0.19.0.dev0-py3-none-any.whl
+python -m pip install --no-deps ./dist/quantumagility-0.19.0-py3-none-any.whl
 quantumagility version
 ```
 
