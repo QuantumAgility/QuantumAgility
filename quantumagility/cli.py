@@ -27,6 +27,7 @@ def main(argv=None):
         else:
             p.add_argument("--ssh-host-key", help="trusted OpenSSH public key text")
     sub.add_parser("assess").add_argument("report")
+    sub.add_parser("cbom-certificates").add_argument("file")
     cb = sub.add_parser("cbom")
     cb.add_argument("report")
     cb.add_argument("--format", choices=("native", "cyclonedx"), default="native")
@@ -50,6 +51,10 @@ def main(argv=None):
                           authorized=a.authorized, allow_private=a.allow_private,
                           server_name=getattr(a, "server_name", None),
                           ssh_host_key=getattr(a, "ssh_host_key", None))
+        elif a.command == "cbom-certificates":
+            from .cbom import certificate_inventory
+            from evidence_bundle import read
+            result = certificate_inventory(read(a.file))
         elif a.command == "cbom":
             from .cbom import inventory, cyclonedx
             from evidence_bundle import read

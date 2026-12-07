@@ -75,3 +75,29 @@ def cyclonedx(report):
                 {"name":"quantumagility:scope","value":cbom["scope"]},
                 {"name":"quantumagility:dependency-coverage","value":"not-assessed"}
             ]},"components":components}
+
+def certificate_inventory(pem):
+    """Parse supplied public certificates only; no trust or chain validation."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa, ec, dsa, ed25519, ed448
+    if not isinstance(pem, bytes) or len(pem) > 1024*1024:
+        raise ValueError("invalid certificate input size")
+    certs = x509.load_pem_x509_certificates(pem)
+    if len(certs) > 64:
+        raise ValueError("too many certificates")
+    rows = []
+    for cert in certs:
+        key = cert.public_key()
+        algorithm = next((name for cls,name in ((rsa.RSAPublicKey,"RSA"),(ec.EllipticCurvePublicKey,"EC"),(dsa.DSAPublicKey,"DSA"),(ed25519.Ed25519PublicKey,"Ed25519"),(ed448.Ed448PublicKey,"Ed448")) if isinstance(key,cls)), "unclassified")
+        der = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        rows.append({"certificate_sha256":cert.fingerprint(hashes.SHA256()).hex(),
+                     "spki_sha256":hashlib.sha256(der).hexdigest(),
+                     "public_key_algorithm":algorithm,"key_bits":getattr(key,"key_size",None),
+                     "curve":key.curve.name if isinstance(key,ec.EllipticCurvePublicKey) else None,
+                     "signature_oid":cert.signature_algorithm_oid.dotted_string,
+                     "not_before":cert.not_valid_before_utc.isoformat(),
+                     "not_after":cert.not_valid_after_utc.isoformat(),
+                     "subject":cert.subject.rfc4514_string(),"issuer":cert.issuer.rfc4514_string()})
+    return {"schema":"qa-certificate-inventory-1","certificates":rows,
+            "chain_trust":"not-assessed","scope":"supplied public certificates; endpoint association not verified"}

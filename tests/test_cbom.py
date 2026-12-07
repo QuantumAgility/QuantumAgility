@@ -31,3 +31,19 @@ class CBOMTests(unittest.TestCase):
     def test_unknown_not_safe(self):
         from quantumagility.cbom import risk
         self.assertEqual(risk({"algorithm":"unknown","kind":"key-exchange","hybrid_kex":False}),"unclassified")
+
+    def test_certificate_inventory(self):
+        from datetime import datetime, timezone, timedelta
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from quantumagility.cbom import certificate_inventory
+        key = rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME,"fixture")])
+        now = datetime.now(timezone.utc)
+        cert = x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(1).not_valid_before(now).not_valid_after(now+timedelta(days=1)).sign(key,hashes.SHA256())
+        result = certificate_inventory(cert.public_bytes(serialization.Encoding.PEM))
+        self.assertEqual(result["certificates"][0]["key_bits"],2048)
+        self.assertEqual(result["chain_trust"],"not-assessed")
+        with self.assertRaises(ValueError):
+            certificate_inventory(b"invalid")
