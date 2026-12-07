@@ -56,7 +56,13 @@ docker build -q --target test --build-arg SOURCE_COMMIT="$COMMIT" -t "qa-lab/tes
 docker build -q -f "$CTX/Dockerfile.probe" -t "qa-lab/probe:$TAG" "$CTX" >/dev/null
 docker build -q -f "$CTX/Dockerfile.probe-netns" -t "qa-lab/netns:$TAG" "$CTX" >/dev/null
 docker build -q -f "$CTX/Dockerfile.sshtest" --build-arg BASE="qa-lab/test:$TAG" -t "qa-lab/ssh:$TAG" "$CTX" >/dev/null
-IMAGES=("qa-lab/test:$TAG" "qa-lab/probe:$TAG" "qa-lab/netns:$TAG" "qa-lab/ssh:$TAG")
+# Entegre uçtan uca tarama (VM) için: production runtime image'ı ve pinlenmiş PostgreSQL/Redis image'ları
+docker build -q --target runtime --build-arg SOURCE_COMMIT="$COMMIT" -t "qa-lab/runtime:$TAG" "$CTX" >/dev/null
+PG_PIN=postgres:16@sha256:33f923b05f64ca54ac4401c01126a6b92afe839a0aa0a52bc5aeb5cc958e5f20
+REDIS_PIN=redis:7-alpine@sha256:efc27681bf81e6ed55cb581718b7818c6c04c39b1f9aa40854edd3ea2241b6ed
+docker image inspect "$PG_PIN" >/dev/null && docker image inspect "$REDIS_PIN" >/dev/null || die "pinned postgres/redis images missing on the host"
+docker tag "$PG_PIN" "qa-lab/postgres:$TAG"; docker tag "$REDIS_PIN" "qa-lab/redis:$TAG"
+IMAGES=("qa-lab/test:$TAG" "qa-lab/probe:$TAG" "qa-lab/netns:$TAG" "qa-lab/ssh:$TAG" "qa-lab/runtime:$TAG" "qa-lab/postgres:$TAG" "qa-lab/redis:$TAG")
 docker save -o "$OUT/images.tar" "${IMAGES[@]}"
 python3 -I - "$OUT" "$COMMIT" "$TREE" "$FILES" "${IMAGES[@]}" <<'PY'
 import hashlib, json, subprocess, sys
