@@ -9,6 +9,7 @@ from django.conf import settings
 
 TASK_NAME = "scans.tasks.execute_job"
 QUEUE = "scanner"
+MAX_JOB_ID = 2**63 - 1
 _app = None
 
 
@@ -38,7 +39,8 @@ def scanner_app():
 
 def publish_remote(job_id):
     """Tek bir pozitif int job ID'yi scanner kuyruğuna yayınlar; hata durumunda istisna yükselir."""
-    if type(job_id) is not int or job_id < 1:
-        raise ValueError("job id must be a positive int")
+    # execute_job ile aynı aralık (Job.id BigAutoField / PostgreSQL bigint)
+    if type(job_id) is not int or not 1 <= job_id <= MAX_JOB_ID:
+        raise ValueError("job id must be a positive int64")
     scanner_app().send_task(TASK_NAME, args=[job_id], queue=QUEUE,
                             retry_policy={"max_retries": 2, "interval_start": 0, "interval_step": 0.2})

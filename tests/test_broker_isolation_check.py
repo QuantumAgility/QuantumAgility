@@ -6,10 +6,18 @@ from tools.check_broker_isolation import check
 
 R = "/usr/local/etc/redis/redis.conf"
 REDIS = {"command": ["redis-server", R], "healthcheck": {"test": ["CMD-SHELL", "redis-cli ping 2>&1 | grep -q NOAUTH"]},
-         "volumes": [{"type": "bind", "source": "/x/deploy/redis/redis.conf", "target": R, "read_only": True}]}
+         "user": "999:1000", "cap_drop": ["ALL"]}
+
+
+def redis_volumes(volume):
+    return [{"type": "volume", "source": volume, "target": "/data"},
+            {"type": "bind", "source": "/x/deploy/redis/redis.conf", "target": R, "read_only": True}]
+
+
 GOOD = {"services": {
-    "redis": {**REDIS, "secrets": [{"source": "redis-lab-acl", "target": "redis.acl"}]},
-    "redis-scanner": {**REDIS, "secrets": [{"source": "redis-scanner-acl", "target": "redis.acl"}]},
+    "redis": {**REDIS, "volumes": redis_volumes("redis-lab"), "secrets": [{"source": "redis-lab-acl", "target": "redis.acl"}]},
+    "redis-scanner": {**REDIS, "volumes": redis_volumes("redis-scanner"),
+                      "secrets": [{"source": "redis-scanner-acl", "target": "redis.acl"}]},
     "web": {"environment": {"QA_BROKER_URL_FILE": "/run/secrets/broker-url",
                             "QA_SCANNER_BROKER_URL_FILE": "/run/secrets/scanner-broker-url"},
             "secrets": [{"source": "broker-lab-web", "target": "broker-url"},
@@ -83,6 +91,31 @@ class BrokerIsolationCheckTests(unittest.TestCase):
         for name in ("redis", "redis-scanner", "web", "worker", "scanner", "probe"):
             with self.subTest(name=name):
                 self.assertTrue(mutate(lambda s: s.pop(name)))
+
+    def test_secret_targets_match_the_file_variables(self):
+        cases = {
+            "web lab file points at the scanner secret": lambda s: s["web"]["environment"].update(QA_BROKER_URL_FILE="/run/secrets/scanner-broker-url"),
+            "worker reads a path no secret is mounted at": lambda s: s["worker"]["environment"].update(QA_BROKER_URL_FILE="/tmp/url"),
+            "worker secret mounted elsewhere": lambda s: s["worker"].update(secrets=[{"source": "broker-lab-worker", "target": "other"}]),
+            "scanner without file variable": lambda s: s["scanner"]["environment"].pop("QA_BROKER_URL_FILE"),
+            "redis ACL mounted at another target": lambda s: s["redis"].update(secrets=[{"source": "redis-lab-acl", "target": "x.acl"}]),
+        }
+        for name, fn in cases.items():
+            with self.subTest(name):
+                self.assertTrue(mutate(fn))
+
+    def test_redis_mounts_and_hardening(self):
+        cases = {
+            "lab broker on the v0.18.1 volume": lambda s: s["redis"].update(volumes=redis_volumes("redis")),
+            "brokers share a volume": lambda s: s["redis-scanner"].update(volumes=redis_volumes("redis-lab")),
+            "extra host bind": lambda s: s["redis"]["volumes"].append({"type": "bind", "source": "/etc", "target": "/host-etc", "read_only": True}),
+            "writable config": lambda s: s["redis"]["volumes"][1].update(read_only=False),
+            "runs as root": lambda s: s["redis"].pop("user"),
+            "capabilities kept": lambda s: s["redis-scanner"].pop("cap_drop"),
+        }
+        for name, fn in cases.items():
+            with self.subTest(name):
+                self.assertTrue(mutate(fn))
 
     def test_problems_do_not_print_values(self):
         problems = mutate(lambda s: s["web"]["environment"].update(QA_BROKER_URL="redis://qa-web:topsecret@redis/0"))

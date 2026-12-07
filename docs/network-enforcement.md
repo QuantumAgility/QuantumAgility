@@ -336,12 +336,37 @@ every row passes in the VM with recorded counters.
 
 ## 10. Residual risks
 
-* Kernel layers are untested until the VM exists (nft syntax including
-  `ct original … proto-dst` concatenations is unverified on 1.1.3).
+* Kernel results come from the disposable VM `qa-fwlab-01` (32/32 at `43d068b`,
+  again 32/32 at `2df2c1c` incl. a real reboot); they are not a verification of
+  the production host. nft 1.0.9 (host) and 1.1.3 (probe-net image) syntax,
+  including the `ct original … proto-dst` concatenations, was verified there.
 * Approved global targets are reachable by a compromised worker for ≤ 180 s per
   job id; approval scope is the operator's responsibility.
 * `probe-net` holds `CAP_NET_ADMIN`; compromising it disables the namespace layer
   (host layer remains).
-* Embedded DNS behaviour (section 5) must be confirmed in T23.
 * The helper trusts Docker's view of networks and the host routing table at the
   time of each decision.
+
+### Open edge cases for final integration (not resolved by the 32 passing tests)
+
+1. **Saved-but-not-applied grant.** The write-ahead record is saved before the
+   kernel elements. A helper crash between the two leaves an element-less grant;
+   no ack was issued, so the worker fails its job. If a table is reinstalled
+   while that record is still within its TTL, `install()` re-adds its element:
+   an operator-approved target can become reachable for the remaining TTL
+   (≤ 180 s) without a corresponding ack. Not exercised in the VM.
+2. **Helper timeout** (`TimeoutStartSec=30` → SIGKILL) is not exercised on its
+   own; it is argued to be equivalent to the SIGKILL points of T20.
+3. **Boot window.** T9 shows the activation order (nftables → qa-firewall →
+   docker) and a passing gate after boot. Refusal *during* the window before
+   both layers are verified is covered only indirectly (T25 stale status, T28
+   namespace mismatch), not timed during a boot.
+4. **IPv6 forward path.** In T12 the host-only run is blocked by the input-chain
+   drop of neighbour discovery to the bridge; the forward rule
+   `meta nfproto != ipv4 drop` itself was not reached.
+5. **Embedded DNS local names.** With only the host layer, `127.0.0.11` still
+   answers names on the probe's own network (no packet leaves the namespace);
+   external names are forwarded via the TEST-NET-1 upstream and dropped (T23).
+6. **End-to-end authorized scan** through the real Celery → Redis (ACL) →
+   scanner worker → helper → kernel → probe → evidence pipeline has not been run;
+   T2b used a worker fixture invoking the probe client directly.

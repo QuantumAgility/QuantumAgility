@@ -51,6 +51,53 @@ def _words(value):
     return str(value or "")
 
 
+# Servis → {dosya değişkeni: beklenen secret}; değişken /run/secrets/<o secret'ın hedefi> olmalıdır
+FILE_VARS = {
+    "web": {"QA_BROKER_URL_FILE": "broker-lab-web", "QA_SCANNER_BROKER_URL_FILE": "broker-scanner-web"},
+    "worker": {"QA_BROKER_URL_FILE": "broker-lab-worker"},
+    "scanner": {"QA_BROKER_URL_FILE": "broker-scanner-worker"},
+}
+REDIS_VOLUMES = {"redis": "redis-lab", "redis-scanner": "redis-scanner"}
+REDIS_CONF = "/usr/local/etc/redis/redis.conf"
+
+
+def _targets(svc):
+    out = {}
+    for s in svc.get("secrets") or []:
+        if isinstance(s, str):
+            out[s] = s
+        elif isinstance(s, dict):
+            out[s.get("source")] = s.get("target") or s.get("source")
+    return out
+
+
+def _coherence(services):
+    problems = []
+    for name, wanted in FILE_VARS.items():
+        svc = services.get(name) or {}
+        env, targets = _env(svc) or {}, _targets(svc)
+        for var, secret in wanted.items():
+            target = targets.get(secret)
+            path = target if target and target.startswith("/") else f"/run/secrets/{target}"
+            if not target or env.get(var) != path:
+                problems.append(f"{name}: {var} must point at the mounted {secret} secret")
+    for name, volume in REDIS_VOLUMES.items():
+        svc = services.get(name) or {}
+        acl_secret = "redis-lab-acl" if name == "redis" else "redis-scanner-acl"
+        if _targets(svc).get(acl_secret) != "redis.acl":
+            problems.append(f"{name}: ACL secret must be mounted as redis.acl")
+        vols = svc.get("volumes") or []
+        data = [v for v in vols if v.get("type") == "volume" and v.get("target") == "/data"]
+        conf = [v for v in vols if v.get("type") == "bind" and v.get("target") == REDIS_CONF and v.get("read_only")]
+        if len(vols) != 2 or len(data) != 1 or len(conf) != 1:
+            problems.append(f"{name}: mounts must be exactly the /data volume and a read-only redis.conf")
+        elif data[0].get("source") != volume:
+            problems.append(f"{name}: data volume must be {volume} (v0.18.1 `redis` volume stays untouched for rollback)")
+        if str(svc.get("user")) != "999:1000" or svc.get("cap_drop") != ["ALL"]:
+            problems.append(f"{name}: must run as 999:1000 with cap_drop ALL")
+    return problems
+
+
 def check(config):
     problems = []
     services = config.get("services") if isinstance(config, dict) else None
@@ -90,6 +137,7 @@ def check(config):
         bad = sorted(k for k in env if PROBE_FORBIDDEN_ENV.search(k))
         if bad:
             problems.append(f"{name}: credential/database variables {bad}")
+    problems += _coherence(services)
     nets = (services.get("probe-net") or {}).get("networks") or {}
     if set(nets) != {"scan"}:
         problems.append("probe-net: must be attached only to the scan network")

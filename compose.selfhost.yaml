@@ -14,6 +14,11 @@ x-app-env: &app-env
 x-redis: &redis
   image: redis:7-alpine@sha256:efc27681bf81e6ed55cb581718b7818c6c04c39b1f9aa40854edd3ea2241b6ed
   command: ["redis-server","/usr/local/etc/redis/redis.conf"]
+  # Doğrudan redis kullanıcısıyla, capability'siz: image entrypoint'inin root chown adımı atlanır
+  # (yeni volume'lar image'daki /data sahipliğini, 999:1000, devralır)
+  user: "999:1000"
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
   networks: [backend]
   # Kimlik bilgisi gerektirmez: `default` kapalı olduğu için yanıt NOAUTH olmalıdır (PONG ise yapılandırma hatalı)
   healthcheck:
@@ -49,9 +54,13 @@ services:
       retries: 20
     restart: unless-stopped
   redis:
-    # Lab broker: yalnızca `celery` kuyruğu (qa-web üretici, qa-lab-worker tüketici)
+    # Lab broker: yalnızca `celery` kuyruğu (qa-web üretici, qa-lab-worker tüketici).
+    # Yeni volume (`redis-lab`): v0.18.1'in `redis` volume'u ACL'li sunucuya bağlanmaz. Eski AOF'taki
+    # işlemler (ör. `_kombu.binding.celeryev`) yeni ACL'le yeniden yürütülemez ve yeniden başlatmada
+    # kaybolur; drain edilmiş eski broker'da taşınacak veri yoktur. `redis` volume'u bu dosyada
+    # tanımlanmaz, böylece `down -v` onu silmez ve geri alma özgün haliyle kullanır (docs/upgrade-0.18.2.md).
     <<: *redis
-    volumes: ["redis:/data", "./deploy/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro"]
+    volumes: ["redis-lab:/data", "./deploy/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro"]
     secrets: [{source: redis-lab-acl, target: redis.acl}]
   redis-scanner:
     # Remote tarama broker'ı: yalnızca `scanner` kuyruğu (qa-web üretici, qa-scanner-worker tüketici)
@@ -240,7 +249,7 @@ networks:
     ipam: {config: [{subnet: 10.250.12.0/28, gateway: 10.250.12.1}]}
 volumes:
   postgres: {}
-  redis: {}
+  redis-lab: {}
   redis-scanner: {}
   probe_socket: {}
   probe_state: {}

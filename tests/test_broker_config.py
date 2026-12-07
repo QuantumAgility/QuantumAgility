@@ -79,16 +79,38 @@ class AclRuleTests(unittest.TestCase):
     def test_default_user_disabled(self):
         for inst in rs.INSTANCES:
             d = self.rules(inst)["default"]
-            self.assertEqual(d[2:], ["off", "resetkeys", "resetchannels", "-@all"])
+            self.assertEqual(d[2:6], ["off", "resetkeys", "resetchannels", "-@all"])
+            # Parola, nopass veya kanal izni yok: kimse default olarak kimlik doğrulayamaz
+            self.assertFalse([t for t in d if t.startswith((">", "#", "&")) or t in ("nopass", "on", "allchannels")])
+
+    def test_default_user_can_replay_every_write_of_the_aof(self):
+        """Redis 7.4 AOF'taki MULTI/EXEC bloklarını `default` kullanıcının izinleriyle yeniden yürütür; izin yoksa
+        işlemdeki yazmalar (kombu unacked/restore) yeniden başlatmada sessizce kaybolur (rehearsal bulgusu).
+        Default kapalıdır; izinleri yalnızca uygulama kullanıcılarının yazma komutları ve anahtarlarıdır."""
+        replicated = {"+select", "+multi", "+exec", "+lpush", "+rpush", "+rpop", "+sadd", "+hset", "+hdel",
+                      "+zadd", "+zrem", "+set", "+del", "+pexpireat"}
+        for inst in rs.INSTANCES:
+            rules = self.rules(inst)
+            d = rules["default"]
+            perms = {t for t in d if t.startswith("+")}
+            keys = {t for t in d if t.startswith("~")}
+            with self.subTest(inst=inst):
+                self.assertEqual(perms, replicated)
+                users = {k for u, r in rules.items() if u != "default" for k in r if k.startswith("~")}
+                self.assertEqual(keys, users)
+                self.assertFalse({"+brpop", "+get", "+hget", "+zrange", "+llen", "+smembers", "+evalsha",
+                                  "+script|load", "+ping", "+hello", "+client|setinfo"} & perms)
 
     def test_no_broad_or_dangerous_permissions(self):
         forbidden = {"+@all", "allcommands", "allkeys", "~*", "&*", "allchannels", "+@dangerous", "+@admin",
                      "+eval", "+keys", "+flushall", "+flushdb", "+config", "+acl", "+debug", "+module", "+shutdown",
-                     "+monitor", "+subscribe", "+psubscribe", "+publish", "+select", "+migrate", "+script|flush"}
+                     "+monitor", "+subscribe", "+psubscribe", "+publish", "+migrate", "+script|flush"}
         for inst in rs.INSTANCES:
             for user, rule in self.rules(inst).items():
                 with self.subTest(inst=inst, user=user):
                     self.assertFalse(forbidden & set(rule))
+                    if user != "default":
+                        self.assertNotIn("+select", rule)
                     self.assertTrue({"resetkeys", "resetchannels", "-@all"} <= set(rule))
                     self.assertFalse([t for t in rule if t.startswith(">")], "plaintext password in ACL")
                     if user != "default":
@@ -135,10 +157,57 @@ class AclRuleTests(unittest.TestCase):
                 self.assertNotIn(m.group(1), acl)
             self.assertEqual(len(set(urls.values())), 4, "every identity has its own password")
             self.assertEqual(rs.generate(d), [], "existing secrets are never overwritten")
+            self.assertEqual(rs.verify(d), [])
             os.chmod(os.path.join(d, "broker-scanner-web.url"), 0o600)
             os.unlink(os.path.join(d, "broker-scanner-web.url"))
             with self.assertRaises(SystemExit):
                 rs.generate(d)
+
+
+
+class VerifyTests(unittest.TestCase):
+    """Mevcut secret setinin içerik/özet tutarlılığı (generate dosyaları yeniden yazmadığı için ayrıca denetlenir)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = os.path.join(self.tmp.name, "secrets")
+        rs.generate(self.d)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def rewrite(self, name, fn):
+        path = os.path.join(self.d, name)
+        content = fn(slurp(path))
+        os.chmod(path, 0o600)
+        with open(path, "w") as f:
+            f.write(content)
+        os.chmod(path, 0o444)
+
+    def test_outdated_default_rule_is_reported(self):
+        # Commit 3 ile üretilmiş eski biçim: AOF replay izinleri olmayan default kullanıcı
+        self.rewrite("redis-lab.acl", lambda c: "\n".join(["user default off resetkeys resetchannels -@all"] + c.splitlines()[1:]) + "\n")
+        problems = rs.verify(self.d)
+        self.assertTrue(any("redis-lab.acl" in p for p in problems))
+
+    def test_password_hash_mismatch_is_reported_without_secrets(self):
+        url = slurp(os.path.join(self.d, "broker-lab-worker.url")).strip()
+        self.rewrite("broker-lab-worker.url", lambda c: c.replace(url.split(":")[2].split("@")[0], "b" * 64))
+        problems = rs.verify(self.d)
+        self.assertTrue(problems)
+        self.assertNotIn("b" * 64, " ".join(problems))
+        self.assertNotIn(url, " ".join(problems))
+
+    def test_wrong_user_or_host_in_url_is_reported(self):
+        for name, old, new in (("broker-scanner-web.url", "@redis-scanner:", "@redis:"), ("broker-lab-web.url", "qa-web:", "qa-lab-worker:")):
+            with self.subTest(name=name):
+                self.setUp()
+                self.rewrite(name, lambda c: c.replace(old, new))
+                self.assertTrue(rs.verify(self.d))
+
+    def test_unsafe_permissions_are_reported(self):
+        os.chmod(os.path.join(self.d, "broker-lab-web.url"), 0o644)
+        self.assertTrue(rs.verify(self.d))
 
 
 if __name__ == "__main__":

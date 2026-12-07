@@ -35,7 +35,7 @@ docker network create --internal "$N" >/dev/null
 docker run -d --name "$N-pg" --network "$N" -e POSTGRES_DB=quantumagility -e POSTGRES_USER=quantumagility -e POSTGRES_PASSWORD="$PGPW" "$PG" >/dev/null || die "PostgreSQL start failed"
 for inst in redis:redis-lab.acl rscan:redis-scanner.acl; do
   name=${inst%%:*}; acl=${inst#*:}; alias=$([ "$name" = redis ] && echo redis || echo redis-scanner)
-  docker run -d --name "$N-$name" --network "$N" --network-alias "$alias" --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN \
+  docker run -d --name "$N-$name" --network "$N" --network-alias "$alias" --user 999:1000 --cap-drop ALL --security-opt no-new-privileges:true \
     -v "$W/redis.conf:/usr/local/etc/redis/redis.conf:ro" -v "$W/$acl:/run/secrets/redis.acl:ro" \
     --health-cmd 'redis-cli ping 2>&1 | grep -q NOAUTH' --health-interval 1s "$REDIS" redis-server /usr/local/etc/redis/redis.conf >/dev/null
 done
@@ -137,6 +137,19 @@ expect "ACL LOG still empty after restore (consumer ACL covers kombu restore)" t
 docker start "$N-lab" >/dev/null
 for _ in $(seq 30); do [ "$(docker logs "$N-lab" 2>&1 | grep -c ' ready\.')" -ge 2 ] && break; sleep 1; done
 expect "ACL LOG empty after worker restart (visibility restore at startup)" test "$(aclcount redis)" = 0
+
+# Kalıcılık: kombu'nun MULTI/EXEC ile yazdığı unacked defteri ve geri yükleme, Redis yeniden başlatıldığında AOF'tan
+# eksiksiz yüklenmeli (default kapalıyken AOF replay'i default izinleriyle denetlenir; rehearsal bulgusu)
+TXN=$'MULTI\nHSET unacked persist-probe x\nZADD unacked_index 1 persist-probe\nRPUSH celery persist-probe\nEXEC\n'
+docker exec -i -e REDISCLI_AUTH="$(pw broker-lab-worker.url)" "$N-redis" redis-cli --no-auth-warning --user qa-lab-worker <<<"$TXN" >/dev/null
+docker stop -t 15 "$N-lab" >/dev/null; docker restart -t 15 "$N-redis" >/dev/null
+for _ in $(seq 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$N-redis")" = healthy ] && break; sleep 1; done
+expect "transaction writes survive a broker restart (AOF replay, no CRITICAL)" bash -c "
+  [ \"\$(docker exec -e REDISCLI_AUTH='$(pw broker-lab-worker.url)' '$N-redis' redis-cli --no-auth-warning --user qa-lab-worker HGET unacked persist-probe)\" = x ] &&
+  ! docker logs '$N-redis' 2>&1 | grep -q 'CRITICAL'"
+docker exec -i -e REDISCLI_AUTH="$(pw broker-lab-worker.url)" "$N-redis" redis-cli --no-auth-warning --user qa-lab-worker <<<$'MULTI\nHDEL unacked persist-probe\nZREM unacked_index persist-probe\nRPOP celery\nEXEC\n' >/dev/null
+docker start "$N-lab" >/dev/null
+for _ in $(seq 30); do [ "$(docker logs "$N-lab" 2>&1 | grep -c ' ready\.')" -ge 3 ] && break; sleep 1; done
 
 echo "== authentication"
 expect "unauthenticated PING refused (lab)" bash -c "docker exec '$N-redis' redis-cli PING | grep -q NOAUTH"

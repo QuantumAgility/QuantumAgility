@@ -191,7 +191,7 @@ class QueueSeparationTests(TestCase):
         self.assertEqual(current_app.main,"quantumweb")
         self.assertEqual(execute_job.app.conf.broker_url,settings.CELERY_BROKER_URL)
         self.assertNotEqual(execute_job.app.conf.broker_url,"memory://scanner")
-        for bad in ("7",True,0,-1,7.0):
+        for bad in ("7",True,0,-1,7.0,2**63):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 brokers.publish_remote(bad)
         brokers._app=None
