@@ -349,12 +349,15 @@ every row passes in the VM with recorded counters.
 
 ### Open edge cases for final integration (not resolved by the 32 passing tests)
 
-1. **Saved-but-not-applied grant.** The write-ahead record is saved before the
-   kernel elements. A helper crash between the two leaves an element-less grant;
-   no ack was issued, so the worker fails its job. If a table is reinstalled
-   while that record is still within its TTL, `install()` re-adds its element:
-   an operator-approved target can become reachable for the remaining TTL
-   (≤ 180 s) without a corresponding ack. Not exercised in the VM.
+1. **Saved-but-not-applied grant — fixed in Commit 5.** The write-ahead record
+   is saved with `applied: false`, set to `true` (and saved) only after both
+   layers have the element, and only then is the ack written. The next pass
+   discards every `applied: false` record (a crashed grant; no ack was ever
+   issued) and reconciliation removes any element left behind; `install()` and
+   `init` re-add only applied grants. Before the fix a table reinstall within the
+   TTL re-added the crashed grant's element. Unit tests simulate the kill between
+   the write and the kernel change (reinstall via `sync` and via `init`); two
+   mutations cover it. Not re-run in the VM.
 2. **Helper timeout** (`TimeoutStartSec=30` → SIGKILL) is not exercised on its
    own; it is argued to be equivalent to the SIGKILL points of T20.
 3. **Boot window.** T9 shows the activation order (nftables → qa-firewall →

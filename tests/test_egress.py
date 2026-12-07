@@ -591,6 +591,54 @@ class PartialFailureTests(HelperBase):
         self.assertEqual(self.ack()["status"], "granted")
         self.assertEqual(sorted(seen), [("host", True), ("netns", True)])
 
+    def crash_after_write_ahead(self):
+        """Write-ahead kaydı diske yazıldıktan sonra, kernel değişikliğinden önce süreç ölür (SIGKILL benzetimi)."""
+        self.helper.sync(); self.approve()
+        orig = self.runner.dispatch
+
+        class Killed(BaseException):
+            pass
+
+        def dying(layer, args, text):
+            if text and text.startswith("add element"):
+                raise Killed()
+            return orig(layer, args, text)
+        self.runner.dispatch = dying
+        self.request(job_id=101)
+        with self.assertRaises(Killed):
+            self.helper.sync()
+        self.runner.dispatch = orig
+        with open(os.path.join(self.c.state, "grants.json")) as f:
+            saved = json.load(f)
+        self.assertEqual(saved["101"]["applied"], False)
+        return saved
+
+    def test_unapplied_grant_is_not_revived_by_a_table_reinstall(self):
+        """Edge case 1 (Commit 2): çökmüş, ack'i yazılmamış bir izin, tablo yeniden kurulurken kernel'e eklenmemeli."""
+        self.crash_after_write_ahead()
+        self.runner.tables.pop(("host", "quantumagility"))          # tablo kayboldu → sync yeniden kurar
+        self.helper.sync()
+        self.assertEqual(self.runner.elements("host", "quantumagility"), {})
+        self.assertEqual(self.runner.elements("netns", "qa_netns"), {})
+        with open(os.path.join(self.c.state, "grants.json")) as f:
+            self.assertEqual(json.load(f), {}, "crashed grant record is discarded")
+
+    def test_unapplied_grant_is_not_revived_by_init(self):
+        self.crash_after_write_ahead()
+        self.runner.tables.pop(("host", "quantumagility"))
+        self.helper.init()
+        self.assertEqual(self.runner.elements("host", "quantumagility"), {})
+
+    def test_applied_grant_is_reinstalled_with_remaining_ttl(self):
+        self.helper.sync(); self.approve()
+        self.request(job_id=101); self.helper.sync()
+        self.assertEqual(self.ack()["status"], "granted")
+        with open(os.path.join(self.c.state, "grants.json")) as f:
+            self.assertIs(json.load(f)["101"]["applied"], True)
+        self.runner.tables.pop(("host", "quantumagility"))
+        self.helper.sync()
+        self.assertEqual(set(self.runner.elements("host", "quantumagility")), {("9.9.9.9", 443)})
+
     def test_failed_apply_removes_write_ahead_record(self):
         self.helper.sync(); self.approve()
         orig = self.runner.dispatch

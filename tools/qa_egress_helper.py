@@ -317,8 +317,9 @@ class Helper:
             raise RuntimeError("table not present after install")
         write_atomic(self.c.state, baseline_name, digest.encode(), 0o600)
         now = int(self.now())
+        # Yalnızca uygulanmış (ack'i verilebilmiş) izinler geri eklenir; çökmüş grant'ın kaydı canlandırılmaz
         active = [(ipaddress.IPv4Address(g["ip"]), g["port"], min(g["expires_at"] - now, 180))
-                  for g in grants.values() if g["expires_at"] - now >= 1]
+                  for g in grants.values() if g["expires_at"] - now >= 1 and g.get("applied", True)]
         self.nft(render_elements(family_table, active), pid)
 
     # --- durum dosyaları ---
@@ -406,11 +407,12 @@ class Helper:
             raise EgressError("scan_bridge_not_exclusive")
         ttl = min(policy.job_ttl, approval["not_after"] - now)
         element = [(ip, port, ttl)]
-        # Write-ahead: izin kaydı element kernel'e girmeden önce diske yazılır. Helper iki adım arasında
-        # öldürülürse (lab T20, SIGKILL) kernel'de kayıtsız bir element kalmaz; kalan kayıt yalnızca
-        # elementsiz bir izindir ve süresi dolunca silinir.
+        # Write-ahead: izin kaydı element kernel'e girmeden önce `applied: false` olarak diske yazılır; iki katman
+        # eklendikten sonra `applied: true` kaydedilir ve ancak ondan sonra ack yazılır. Helper arada öldürülürse
+        # (lab T20, SIGKILL) kernel'de kayıtsız element kalmaz; `applied: false` kayıt bir sonraki turda
+        # elementleriyle birlikte silinir ve tablo yeniden kurulurken asla geri eklenmez (ack hiç verilmedi).
         grants[req["job_id"]] = {"ip": str(ip), "port": port, "nonce": req["nonce"], "approval": approval["id"],
-                                 "expires_at": now + ttl}
+                                 "expires_at": now + ttl, "applied": False}
         try:
             self.save_grants(grants)
         except OSError:
@@ -427,6 +429,8 @@ class Helper:
             except OSError:
                 pass
             raise EgressError("apply_failed") from None
+        grants[req["job_id"]]["applied"] = True
+        self.save_grants(grants)
         return now + ttl
 
     def release(self, req, pid, grants):
@@ -470,6 +474,7 @@ class Helper:
                 raise
             grants = self.load_grants()
             now = int(self.now())
+            crashed = [j for j, g in grants.items() if not g.get("applied", True)]
             pid = None
             try:
                 pid = self.netns_pid(policy)
@@ -505,6 +510,9 @@ class Helper:
                     del grants[job_id]
                     if g["approval"] not in valid_ids:
                         self.remove_elements([(ipaddress.IPv4Address(g["ip"]), g["port"])], pid)
+            # Çökmüş grant (yazıldı, uygulanmadı/ack verilmedi): kayıt atılır; kalan elementleri uzlaştırma siler
+            for job_id in crashed:
+                grants.pop(job_id, None)
             elements_clean = self.reconcile_elements(grants, pid, now)
             if host_ok and netns_ok and elements_clean:
                 self.process_requests(policy, approvals, pid, grants)

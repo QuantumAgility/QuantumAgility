@@ -165,6 +165,15 @@ class AclRuleTests(unittest.TestCase):
 
 
 
+class PublishRemoteBoundsTests(unittest.TestCase):
+    def test_job_id_range_matches_execute_job(self):
+        from scans.brokers import MAX_JOB_ID, publish_remote
+        self.assertEqual(MAX_JOB_ID, 2**63 - 1)
+        for bad in (0, -1, 2**63, True, "7", 7.0, None):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                publish_remote(bad)
+
+
 class VerifyTests(unittest.TestCase):
     """Mevcut secret setinin içerik/özet tutarlılığı (generate dosyaları yeniden yazmadığı için ayrıca denetlenir)."""
 
