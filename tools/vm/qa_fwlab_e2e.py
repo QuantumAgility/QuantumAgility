@@ -110,14 +110,18 @@ print(json.dumps(out, default=str))
 '''
 
 
+# Yalnızca veritabanı okuyan yardımcı: broker kimliği yok
+READER = ["-e", "QA_BROKER_DISABLED=1"]
+
+
 def wait_job(job, timeout=240):
     end = time.time() + timeout
     while time.time() < end:
-        r = django(RESULT.replace("JOB", str(job)))
+        r = django(RESULT.replace("JOB", str(job)), READER)
         if r.get("status") in ("completed", "failed"):
             return r
         time.sleep(3)
-    return django(RESULT.replace("JOB", str(job)))
+    return django(RESULT.replace("JOB", str(job)), READER)
 
 
 def setup():
