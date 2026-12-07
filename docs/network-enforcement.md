@@ -337,7 +337,8 @@ every row passes in the VM with recorded counters.
 ## 10. Residual risks
 
 * Kernel results come from the disposable VM `qa-fwlab-01` (32/32 at `43d068b`,
-  again 32/32 at `2df2c1c` incl. a real reboot); they are not a verification of
+  32/32 at `2df2c1c`, 37/37 at `e27e7ab` = T1–T30 incl. T2b and T28r, T31 and the
+  integrated E1–E4, each run with a real reboot); they are not a verification of
   the production host. nft 1.0.9 (host) and 1.1.3 (probe-net image) syntax,
   including the `ct original … proto-dst` concatenations, was verified there.
 * Approved global targets are reachable by a compromised worker for ≤ 180 s per
@@ -347,7 +348,7 @@ every row passes in the VM with recorded counters.
 * The helper trusts Docker's view of networks and the host routing table at the
   time of each decision.
 
-### Open edge cases for final integration (not resolved by the 32 passing tests)
+### Edge cases for final integration (status at `e27e7ab`)
 
 1. **Saved-but-not-applied grant — fixed in Commit 5.** The write-ahead record
    is saved with `applied: false`, set to `true` (and saved) only after both
@@ -357,19 +358,32 @@ every row passes in the VM with recorded counters.
    `init` re-add only applied grants. Before the fix a table reinstall within the
    TTL re-added the crashed grant's element. Unit tests simulate the kill between
    the write and the kernel change (reinstall via `sync` and via `init`); two
-   mutations cover it. Not re-run in the VM.
-2. **Helper timeout** (`TimeoutStartSec=30` → SIGKILL) is not exercised on its
-   own; it is argued to be equivalent to the SIGKILL points of T20.
+   mutations cover it. In the VM at `e27e7ab` the SIGKILL sweep (T20, 20
+   points) and the timeout kills (T31) kept every allow-set ⊆ applied grants.
+2. **Helper timeout — exercised (T31).** A lab-only drop-in set
+   `TimeoutStartSec` to 150–1200 ms with a pending grant request; systemd killed
+   the pass three times. After every attempt each allow-set ⊆ applied grants and a
+   `granted` ack existed only for an applied grant; the next normal pass was clean.
+   Residual seen at 500 ms: the kill landed after `applied: true` was saved and
+   before the ack — the element stays until its TTL (≤ 180 s) although the worker
+   received no ack and fails its job. It is an operator-approved target within
+   the approval; a compromised worker can reach such targets anyway during a
+   normal grant.
 3. **Boot window.** T9 shows the activation order (nftables → qa-firewall →
    docker) and a passing gate after boot. Refusal *during* the window before
    both layers are verified is covered only indirectly (T25 stale status, T28
-   namespace mismatch), not timed during a boot.
-4. **IPv6 forward path.** In T12 the host-only run is blocked by the input-chain
-   drop of neighbour discovery to the bridge; the forward rule
-   `meta nfproto != ipv4 drop` itself was not reached.
+   namespace mismatch), not timed during a boot. Open.
+4. **IPv6 forward path — reached (T12).** With a permanent neighbour entry for the
+   bridge address (no neighbour discovery), the host-only run reached the forward
+   rule `meta nfproto != ipv4 drop` (`scan_out` rule 1, +3) and stayed blocked.
 5. **Embedded DNS local names.** With only the host layer, `127.0.0.11` still
    answers names on the probe's own network (no packet leaves the namespace);
    external names are forwarded via the TEST-NET-1 upstream and dropped (T23).
-6. **End-to-end authorized scan** through the real Celery → Redis (ACL) →
-   scanner worker → helper → kernel → probe → evidence pipeline has not been run;
-   T2b used a worker fixture invoking the probe client directly.
+   Accepted: the probe never resolves names and nothing leaves the namespace.
+6. **End-to-end authorized scan — run (E1–E4, VM).** Real producer code
+   (`publish_remote`) → ACL `redis-scanner` → production runtime image as scanner
+   worker (uid 65531, read-only, `QA_ACTIVE_SCANNER=1` only in the lab) → helper
+   (operator approval, spool, ack, journal) → both kernel layers (exactly the
+   target during the scan, empty after release) → probe → evidence stored and
+   verified. Negative: no operator approval → `not_approved`, no element, no
+   connection; production default `QA_ACTIVE_SCANNER=0` → refused before any grant.
