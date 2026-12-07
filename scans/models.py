@@ -17,3 +17,5 @@ from .authorization import Authorization
 from .methodology import Methodology,MethodResult
 
 from .security_events import SecurityEvent
+
+from .worker_health import WorkerHealth
