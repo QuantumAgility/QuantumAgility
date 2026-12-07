@@ -1,9 +1,10 @@
-# QuantumAgility 0.18.2 — release candidate (v0.18.2-rc2, proposed)
+# QuantumAgility 0.18.2 — production release
 
-Status: **release candidate built locally; not pushed, not tagged, not deployed.**
-Branch `hardening/v0.18.2`; base: production 0.18.1 (`d752715`). Tagging, push,
-CI on GitHub and deployment each need separate approval. Deployment-specific
-values are not recorded here.
+Released and deployed 2026-12-07. Exact release commit `d6c237cb35a19edf16596fc312cd90aa40cf58e7`; GitHub CI run [47788155907](https://github.com/Abktya/quantum_agility/actions/runs/47788155907).
+
+Final image `sha256:dc2161f9c6506f6882745b9939ed107f71b0168245dceff36bbac63082abbdd8`; manifest verified, unsigned. Final rollback rehearsal 45/45; mutation controls 35/35 across revisions.
+
+Production backup and PostgreSQL restore passed; old volumes and Caddy CA preserved. Initial startup failed because restrictive checkout umask made Redis and Caddy public configs mode 0600; corrected only those files to 0644. HTTPS restored. Job 3 completed, validation 9/9, stored evidence 3/3, temporary authorization revoked. Legacy and dual signatures verified; OTP login audit verified. Anonymous Redis and cross-queue access denied. Backend forged HTTPS redirected (301); external forged proto returned normal login redirect (302). Spoofed client-IP audit and HTTP job submission not tested. Remote scanner remains off; production kernel enforcement not enabled. Redis overcommit warning remains; no host sysctl changed.
 
 ## Summary
 

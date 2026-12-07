@@ -51,7 +51,11 @@ on the day (read-only) — any overlap stops the deployment.
 5. Check out the release commit in the production checkout
    (`git status --porcelain` empty, no `git clean`); generate and verify
    `secrets/`; keep `.env.selfhost` unchanged (`QA_REDIS_PASSWORD` stays for rollback).
-6. `docker tag quantumagility:0.18.2 quantumagility:selfhost`;
+6. After checkout, ensure public bind-mounted configs are mode 0644 (not secrets):
+   `python3 tools/check_config_permissions.py --fix` on versions providing the helper;
+   on v0.18.2 use `chmod 644 Caddyfile deploy/redis/redis.conf`.
+   A restrictive checkout umask otherwise prevents capability-free Redis/Caddy from reading them.
+   `docker tag quantumagility:0.18.2 quantumagility:selfhost`;
    `scanner_off` and the broker isolation check pass.
 7. **Network recreation (needs explicit approval):** `$DC down --remove-orphans`
    — without `-v`; containers and the three 0.18.1 networks are removed, all
