@@ -41,7 +41,10 @@ def launch(request):
         else:
             execute_job.delay(job.pk)
     except Exception:
-        transition(job.pk, QUEUED, FAILED, error="Queue unavailable")
+        if auth.asset.scope == "remote":
+            transition(job.pk, QUEUED, FAILED, error="Queue unavailable")
+        else:
+            Job.objects.filter(pk=job.pk,status=QUEUED).update(error="Queue delivery uncertain; operator retry available")
     return redirect("/")
 
 @staff_member_required
