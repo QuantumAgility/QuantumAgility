@@ -43,3 +43,17 @@ def launch(request):
     except Exception:
         transition(job.pk, QUEUED, FAILED, error="Queue unavailable")
     return redirect("/")
+
+@staff_member_required
+@require_POST
+def cancel(request, job_id):
+    from .job_state import cancel_job
+    from .security_events import record_event
+    if not request.user.is_superuser or not request.user.is_verified():
+        from django.http import HttpResponseForbidden
+        return HttpResponseForbidden("Verified administrator required")
+    with transaction.atomic():
+        if not cancel_job(job_id):
+            return HttpResponseBadRequest("Job cannot be cancelled")
+        record_event("job_cancel_requested", request, request.user, target=str(job_id))
+    return redirect("/")

@@ -6,8 +6,8 @@ router=DefaultRouter()
 router.register("scans",ScanViewSet)
 urlpatterns=[path("",dashboard),path("admin/",admin.site.urls),path("api/",include(router.urls))]
 
-from scans.job_views import launch
-urlpatterns += [path("jobs/launch/",launch)]
+from scans.job_views import launch, cancel
+urlpatterns += [path("jobs/launch/",launch),path("jobs/<int:job_id>/cancel/",cancel,name="job_cancel")]
 from scans.assurance_views import assurance
 urlpatterns += [path("assurance/<str:section>/",assurance)]
 from scans.workspace import workspace,report,download

@@ -83,3 +83,18 @@ def resolve_orphan(job_id):
     from .jobs import Job
     return Job.objects.filter(pk=job_id, status=ORPHANED).update(
         status=FAILED, error="Orphan resolved: operator confirmed execution stopped") == 1
+
+def cancel_job(job_id):
+    from .jobs import Job
+    with transaction.atomic():
+        job = Job.objects.select_for_update().filter(pk=job_id).first()
+        if job is None:
+            return False
+        if job.status == QUEUED:
+            Job.objects.filter(pk=job_id).update(status="cancelled", error="Cancelled before execution")
+        elif job.status == RUNNING:
+            Job.objects.filter(pk=job_id).update(status=ORPHANED, owner_token=None,
+                lease_until=None, error="Cancellation requested; confirm execution stopped")
+        else:
+            return False
+        return True

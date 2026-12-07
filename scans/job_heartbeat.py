@@ -10,11 +10,13 @@ logger = logging.getLogger(__name__)
 @contextmanager
 def heartbeat(job_id, token):
     stop = Event()
+    lost = Event()
     def loop():
         try:
             while not stop.wait(HEARTBEAT_INTERVAL):
                 try:
                     if not renew(job_id, token):
+                        lost.set()
                         return
                 except Exception:
                     logger.warning("job heartbeat failed for %s", job_id)
@@ -24,7 +26,7 @@ def heartbeat(job_id, token):
     thread = Thread(target=loop, name="qa-job-heartbeat", daemon=True)
     thread.start()
     try:
-        yield
+        yield lost
     finally:
         stop.set()
         thread.join(timeout=2)

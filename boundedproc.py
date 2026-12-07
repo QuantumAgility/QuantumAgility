@@ -26,6 +26,10 @@ class OutputLimitExceeded(RuntimeError):
     """Alt süreç izin verilen çıktı boyutunu aştı; süreç grubu sonlandırıldı."""
 
 
+class ProcessCancelled(RuntimeError):
+    pass
+
+
 class ReaderError(RuntimeError):
     """Çıktı okunurken hata oluştu; sonuç güvenilir değil."""
 
@@ -87,10 +91,12 @@ def _signal_group(pid):
         pass
 
 
-def _wait_exit_without_reaping(pid, deadline):
+def _wait_exit_without_reaping(pid, deadline, cancel=None):
     """Süreç bitene veya deadline dolana kadar bekler; süreci reap etmez."""
     delay = 0.002
     while True:
+        if cancel is not None and cancel():
+            raise ProcessCancelled("execution cancelled")
         try:
             if os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
                 return True
@@ -149,7 +155,7 @@ class _Writer(threading.Thread):
                 pass
 
 
-def run_bounded(args, *, timeout, max_bytes, input=None, env=None, cwd=None):
+def run_bounded(args, *, timeout, max_bytes, input=None, env=None, cwd=None, cancel=None):
     """Süreci çalıştırır; stdout ve stderr bayt olarak döner ve her biri max_bytes ile sınırlıdır.
 
     Zaman aşımında subprocess.TimeoutExpired, taşmada OutputLimitExceeded, okuma/yazma hatasında
@@ -161,6 +167,8 @@ def run_bounded(args, *, timeout, max_bytes, input=None, env=None, cwd=None):
     # NaN ve sonsuz değerler deadline hesabını bozar; yalnızca sonlu pozitif sayılar kabul edilir
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout must be a finite positive number")
+    if cancel is not None and cancel():
+        raise ProcessCancelled("execution cancelled")
     deadline = time.monotonic() + timeout
     process = subprocess.Popen(args, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=cwd,
@@ -180,7 +188,7 @@ def run_bounded(args, *, timeout, max_bytes, input=None, env=None, cwd=None):
             writer.start()
             threads.append(writer)
         # Süreç reap edilmeden (WNOWAIT) bitişi beklenir; grup hâlâ bize aitken sonlandırılır
-        exited = _wait_exit_without_reaping(process.pid, deadline)
+        exited = _wait_exit_without_reaping(process.pid, deadline, cancel)
         # Normal bitişte de grup sonlandırılır: aynı gruptaki artık torunlar boruyu açık tutamaz
         returncode = child.reap()
         if not exited:
