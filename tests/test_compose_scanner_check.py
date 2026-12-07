@@ -44,7 +44,7 @@ class ComposeScannerCheckTests(unittest.TestCase):
         self.assertTrue(any("scanner service" in p for p in problems))
 
     def test_probe_components_fail(self):
-        for name in ("probe", "probe-net"):
+        for name in ("probe", "probe-net", "redis-scanner"):
             with self.subTest(service=name):
                 _, problems = check(config(**{name: {}}))
                 self.assertTrue(any(name in p for p in problems))
