@@ -5,7 +5,8 @@ from celery import shared_task
 from django.db import transaction
 from django.conf import settings
 from .models import Scan,Job
-from .job_state import transition, lock_running, JobStateConflict, QUEUED, RUNNING, COMPLETED, FAILED
+from .job_state import transition, lock_running, JobStateConflict, claim_job, RUNNING, COMPLETED, FAILED
+from .job_heartbeat import heartbeat
 from assessment import assess
 from .audit import record_scan
 from .methodology import record_methods
@@ -30,8 +31,13 @@ def execute_job(job_id):
         logger.warning("execute_job rejected invalid job id type=%s",type(job_id).__name__)
         return
     # Atomik claim: aynı mesaj iki kez teslim edilse bile yalnızca bir worker queued -> running geçişini yapar
-    if not transition(job_id, QUEUED, RUNNING):
+    token = claim_job(job_id)
+    if token is None:
         return
+    with heartbeat(job_id, token):
+        _execute_owned(job_id, token)
+
+def _execute_owned(job_id, token):
     job=Job.objects.get(pk=job_id)
     try:
         if not job.authorization:
@@ -110,13 +116,13 @@ def execute_job(job_id):
             report=strict_loads(p.stdout)
         assessment=assess(report) if job.mode in ("tls","ssh") else {}
         with transaction.atomic():
-            lock_running(job_id)
+            lock_running(job_id, token)
             scan=Scan.objects.create(mode=job.mode,target=(f"{target['ip']}:{target['port']}" if remote else "isolated-lab" if job.mode in LAB_MODES else "localhost"),evidence=report,assessment=assessment)
             record_methods(scan)
             record_scan(scan,asset=job.authorization.asset,authorization_snapshot=snapshot)
-            if not transition(job_id, RUNNING, COMPLETED, scan=scan):
+            if not transition(job_id, RUNNING, COMPLETED, scan=scan, token=token):
                 raise JobStateConflict("completion lost ownership")
     except Exception as exc:
         # Yetki hatalarında neden de kaydedilir (yalnızca kendi ürettiğimiz mesajlar); diğerlerinde yalnızca tip
         error=f"{type(exc).__name__}: {exc}" if isinstance(exc,PermissionError) else type(exc).__name__
-        transition(job_id, RUNNING, FAILED, error=error)
+        transition(job_id, RUNNING, FAILED, error=error, token=token)
