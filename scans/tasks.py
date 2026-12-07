@@ -1,11 +1,11 @@
-import logging, subprocess, sys
+import logging, subprocess, sys, time
 from boundedproc import minimal_env, run_bounded
 from strict_json import strict_loads
 from celery import shared_task
 from django.db import transaction
 from django.conf import settings
 from .models import Scan,Job
-from .job_state import owned, transition, lock_running, JobStateConflict, claim_job, RUNNING, COMPLETED, FAILED
+from .job_state import JOB_BUDGET, owned, transition, lock_running, JobStateConflict, claim_job, RUNNING, COMPLETED, FAILED
 from .job_heartbeat import heartbeat
 from assessment import assess
 from .audit import record_scan
@@ -14,8 +14,8 @@ from .authorization import LAB_MODES, ReauthorizationRequired
 from netpolicy import NetworkPolicyError, check_target, load_policy
 from .targets import target_config
 from sshkeys import canonical_host_key
-from probe_ipc import request_probe
-from egress_client import release_grant, request_grant
+from probe_ipc import request_probe, WORKER_TIMEOUT_SECONDS
+from egress_client import release_grant, request_grant, ACK_WAIT_SECONDS
 
 logger=logging.getLogger(__name__)
 # Scanner ve lab çıktısı JSON'dur; bu sınırın üstü hatalı veya kötü niyetli kabul edilir
@@ -31,13 +31,19 @@ def execute_job(job_id):
         logger.warning("execute_job rejected invalid job id type=%s",type(job_id).__name__)
         return
     # Atomik claim: aynı mesaj iki kez teslim edilse bile yalnızca bir worker queued -> running geçişini yapar
+    deadline = time.monotonic() + JOB_BUDGET.total_seconds()
     token = claim_job(job_id)
     if token is None:
         return
     with heartbeat(job_id, token) as lost:
-        _execute_owned(job_id, token, lost)
+        _execute_owned(job_id, token, lost, deadline)
 
-def _execute_owned(job_id, token, lost):
+def _execute_owned(job_id, token, lost, deadline):
+    def remaining(cap):
+        budget = min(cap, deadline-time.monotonic())
+        if budget <= 0 or lost.is_set():
+            raise TimeoutError("job budget exhausted or ownership lost")
+        return budget
     job=Job.objects.get(pk=job_id)
     try:
         if not job.authorization:
@@ -88,12 +94,12 @@ def _execute_owned(job_id, token, lost):
             # Worker'ın isteği tek başına izin oluşturmaz; ack olmadan job başarısız olur (fail-closed).
             if not owned(job_id, token).exists():
                 raise JobStateConflict("job ownership lost")
-            nonce,_=request_grant(job_id,target["ip"],target["port"])
+            nonce,expires_at=request_grant(job_id,target["ip"],target["port"],timeout=remaining(ACK_WAIT_SECONDS))
             try:
                 # Yanıt, worker'ın kendi politika nesnesi ve adres kararıyla birebir doğrulanır (fail-closed)
                 if not owned(job_id, token).exists():
                     raise JobStateConflict("job ownership lost")
-                report=request_probe(request,policy=policy,address_class=decision.category)
+                report=request_probe(request,policy=policy,address_class=decision.category,timeout=remaining(min(WORKER_TIMEOUT_SECONDS,expires_at-time.time())))
             finally:
                 release_grant(job_id,target["ip"],target["port"],nonce)
         elif settings.QA_SCANNER_WORKER:
@@ -112,7 +118,7 @@ def _execute_owned(job_id, token, lost):
         else:
             raise ValueError("Invalid mode")
         if not remote:
-            p=run_bounded(args,timeout=SUBPROCESS_TIMEOUT,max_bytes=MAX_REPORT_BYTES,env=minimal_env(),cwd=settings.BASE_DIR,cancel=lost.is_set)
+            p=run_bounded(args,timeout=remaining(SUBPROCESS_TIMEOUT),max_bytes=MAX_REPORT_BYTES,env=minimal_env(),cwd=settings.BASE_DIR,cancel=lambda: lost.is_set() or time.monotonic() >= deadline)
             if p.returncode!=0:
                 raise subprocess.CalledProcessError(p.returncode,args[:3])
             if not isinstance(p.stdout,bytes):

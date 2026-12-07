@@ -371,6 +371,6 @@ class EgressGrantTests(PolicyFixtures):
             execute_job(job.pk)
         job.refresh_from_db()
         self.assertEqual(job.status,'failed')
-        self.grant_mock.assert_called_once_with(job.pk,GLOBAL_IP,443)
+        self.grant_mock.assert_called_once_with(job.pk,GLOBAL_IP,443,timeout=15)
         self.release_mock.assert_called_once_with(job.pk,GLOBAL_IP,443,'n'*32)
         run.assert_called_once()

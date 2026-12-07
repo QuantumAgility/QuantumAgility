@@ -5,6 +5,7 @@ class Job(models.Model):
     owner_token=models.UUIDField(null=True,editable=False)
     heartbeat_at=models.DateTimeField(null=True,editable=False)
     lease_until=models.DateTimeField(null=True,editable=False,db_index=True)
+    deadline_at=models.DateTimeField(null=True,editable=False,db_index=True)
     created=models.DateTimeField(auto_now_add=True)
     scan=models.ForeignKey("scans.Scan",null=True,on_delete=models.SET_NULL)
     authorization=models.ForeignKey("scans.Authorization",null=True,on_delete=models.PROTECT)
