@@ -15,6 +15,10 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("version")
     sub.add_parser("cbom-runtime")
+    sub.add_parser("cbom-fleet").add_argument("file")
+    drift = sub.add_parser("cbom-diff")
+    drift.add_argument("before")
+    drift.add_argument("after")
     scans = sub.add_parser("scan").add_subparsers(dest="protocol", required=True)
     for protocol, port in (("tls", 443), ("ssh", 22)):
         p = scans.add_parser(protocol)
@@ -47,6 +51,11 @@ def main(argv=None):
     try:
         if a.command == "version":
             result = {"version": __version__}
+        elif a.command in ("cbom-fleet", "cbom-diff"):
+            from .fleet_cbom import aggregate, compare
+            from evidence_bundle import read
+            from strict_json import strict_loads
+            result = aggregate(strict_loads(read(a.file))) if a.command == "cbom-fleet" else compare(strict_loads(read(a.before)), strict_loads(read(a.after)))
         elif a.command == "cbom-runtime":
             from .dependencies import inventory
             result = inventory()
