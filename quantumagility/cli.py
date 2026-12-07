@@ -14,6 +14,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="quantumagility")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("version")
+    sub.add_parser("cbom-runtime")
     scans = sub.add_parser("scan").add_subparsers(dest="protocol", required=True)
     for protocol, port in (("tls", 443), ("ssh", 22)):
         p = scans.add_parser(protocol)
@@ -46,6 +47,9 @@ def main(argv=None):
     try:
         if a.command == "version":
             result = {"version": __version__}
+        elif a.command == "cbom-runtime":
+            from .dependencies import inventory
+            result = inventory()
         elif a.command == "scan":
             result = scan(a.protocol, a.target, a.port, policy_path=a.network_policy,
                           authorized=a.authorized, allow_private=a.allow_private,
