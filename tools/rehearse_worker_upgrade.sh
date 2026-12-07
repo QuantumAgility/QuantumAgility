@@ -27,6 +27,12 @@ before=$(summary "$OLD")
 stop
 docker exec "$N-db" pg_dump -U quantumagility -Fc quantumagility > "$W/pre-upgrade.dump"
 test -s "$W/pre-upgrade.dump"
+docker exec "$N-db" createdb -U quantumagility qa_restore
+docker exec -i "$N-db" pg_restore --exit-on-error -U quantumagility -d qa_restore < "$W/pre-upgrade.dump"
+# Compare restored rows independently using the old schema and runtime.
+restored=$(app "$OLD" python manage.py shell -c 'from django.db import connections; connections.close_all(); connections["default"].settings_dict["NAME"]="qa_restore"; import sys,json; sys.path.insert(0,"/rehearsal"); from broker_steps import summary; print("SUMMARY "+json.dumps(summary()))' | sed -n 's/^SUMMARY //p')
+compare "$before" "$restored"
+echo "PASS independent backup restore"
 echo "PASS old worker seed and database backup"
 app "$NEW" python manage.py migrate --noinput
 app "$NEW" python manage.py migrate --check

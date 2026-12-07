@@ -543,8 +543,18 @@ class Helper:
             except Exception:
                 # Onay dosyası değiştirilmiş/güvenilmez: mevcut izinler de kapatılır (fail-closed)
                 self.close_all()
+                pending.update((g["ip"], g["port"]) for g in grants.values())
+                self.save_cleanup(pending)
                 self.save_grants({})
+                self.write_status(policy, False, False, pid)
                 raise
+            valid_ids = {a["id"] for a in approvals if a["not_before"] <= now < a["not_after"]}
+            retired = {j for j, g in grants.items() if j in crashed or g["expires_at"] <= now or g["approval"] not in valid_ids}
+            if retired:
+                pending.update((grants[j]["ip"], grants[j]["port"]) for j in retired)
+                self.save_cleanup(pending)
+                grants = {j: g for j, g in grants.items() if (g["ip"], g["port"]) not in pending}
+                self.save_grants(grants)
             # Eksik veya değiştirilmiş tablo atomik olarak yeniden kurulur; PartOf= varsayılmaz
             host_ok = self.table_ok(f"inet {HOST_TABLE}", "host.baseline")
             if not host_ok:
@@ -561,13 +571,6 @@ class Helper:
                     netns_ok = self.table_ok(f"inet {NETNS_TABLE}", "netns.baseline", pid)
                 except (RuntimeError, OSError, subprocess.SubprocessError):
                     netns_ok = False
-            valid_ids = {a["id"] for a in approvals if a["not_before"] <= now < a["not_after"]}
-            retired = {j for j, g in grants.items() if j in crashed or g["expires_at"] <= now or g["approval"] not in valid_ids}
-            if retired:
-                pending.update((grants[j]["ip"], grants[j]["port"]) for j in retired)
-                self.save_cleanup(pending)
-                grants = {j: g for j, g in grants.items() if (g["ip"], g["port"]) not in pending}
-                self.save_grants(grants)
             elements_clean = self.reconcile_elements(grants, pid, now) and self.finish_cleanup(pending, pid)
             if host_ok and netns_ok and elements_clean:
                 self.process_requests(policy, approvals, pid, grants)

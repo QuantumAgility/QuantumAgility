@@ -48,3 +48,10 @@ class JobStateTests(TestCase):
         self.assertFalse(transition(job.pk, "running", "failed", error="late", token=token))
         with self.assertRaises(JobStateConflict):
             lock_running(job.pk, token)
+
+    def test_missing_owner_cannot_quarantine(self):
+        from .job_state import quarantine_owned
+        job = Job.objects.create(mode="validation", status="running")
+        self.assertFalse(quarantine_owned(job.pk, None, "missing owner"))
+        job.refresh_from_db()
+        self.assertEqual(job.status, "running")

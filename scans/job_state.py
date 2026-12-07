@@ -109,6 +109,8 @@ def cancel_job(job_id):
 
 def quarantine_owned(job_id, token, error):
     """Fence uncertain execution without reopening the global launch gate."""
+    if token is None:
+        return False
     from .jobs import Job
     with transaction.atomic():
         if not Job.objects.select_for_update().filter(pk=job_id).exists():
