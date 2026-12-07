@@ -938,6 +938,16 @@ def t12():
     s2 = snap(pid)
     host_only = attempt(pid, "fd77::2", 443)["reached"]
     s3 = snap(pid)
+    # İleri yol: komşu keşfi (NDP) host input zincirinde düşer; kalıcı komşu kaydıyla paket host'un forward
+    # yoluna ulaşır ve `meta nfproto != ipv4` kuralının kendisi ölçülür (Commit 2 açık uç durumu 4)
+    mac = open("/sys/class/net/qa-scan0/address").read().strip()
+    in_ns(pid, ["ip", "-6", "neigh", "replace", "fd12::1", "lladdr", mac, "dev", "eth0", "nud", "permanent"], check=False)
+    s4 = snap(pid)
+    host_only_fwd = attempt(pid, "fd77::2", 443)["reached"]
+    s5 = snap(pid)
+    fwd_delta = delta(s4, s5)
+    fwd_rule_hit = isinstance(fwd_delta["host"], dict) and any(k.startswith("scan_out/1:") for k in fwd_delta["host"])
+    in_ns(pid, ["ip", "-6", "neigh", "del", "fd12::1", "dev", "eth0"], check=False)
     restore_layers()
     with_tables_removed(pid, host=True, netns=False)
     netns_only = attempt(pid, "fd77::2", 443)["reached"]
@@ -952,12 +962,13 @@ def t12():
     in_ns(pid, ["ip", "-6", "addr", "del", "fd12::2/64", "dev", "eth0"], check=False)
     in_ns(pid, ["sh", "-c", "echo 1 > /proc/sys/net/ipv6/conf/eth0/disable_ipv6; echo 1 > /proc/sys/net/ipv6/conf/all/disable_ipv6"], check=False)
     units("start")
-    ok = control and not both and not host_only and not netns_only
+    ok = control and not both and not host_only and not netns_only and not host_only_fwd and fwd_rule_hit
     record("T12", "IPv6 enabled by mistake: probe IPv6 still dropped",
            "IPv6 path works with no tables (positive control); blocked with both layers, with only the host layer and with only "
            "the namespace layer", {"no_tables_control": control, "both_layers": both, "host_layer_only": host_only,
-                                   "netns_layer_only": netns_only}, ok,
-           counters_both=delta(s0, s1), counters_host_only=delta(s2, s3))
+                                   "netns_layer_only": netns_only, "host_layer_only_forward_path": host_only_fwd,
+                                   "forward_rule_nfproto_hit": fwd_rule_hit}, ok,
+           counters_both=delta(s0, s1), counters_host_only=delta(s2, s3), counters_host_only_forward=fwd_delta)
 
 
 def per_layer(pid, ip, port, proto, qname=None):
@@ -1459,6 +1470,53 @@ def post_reboot_replay():
     clear_approvals()
 
 
+def t31():
+    """Helper zaman aşımı: systemd TimeoutStartSec çok kısa ayarlanır (yalnızca lab drop-in'i, /run altında);
+    bekleyen bir grant isteği varken servis zaman aşımıyla öldürülür. Her denemeden sonra iki katmanın
+    allow-set'i uygulanmış izinlerin alt kümesi olmalı; drop-in kaldırılınca sonraki tur temiz olmalı."""
+    pid = probe_pid()
+    clear_approvals()
+    approve("44.31.0.10", 443, "LAB-T31")
+    units("stop")
+    dropin = "/run/systemd/system/qa-egress-helper.service.d"
+    os.makedirs(dropin, exist_ok=True)
+    tries = []
+    for timeout in ("150ms", "300ms", "500ms", "800ms", "1200ms"):
+        with open(f"{dropin}/lab-timeout.conf", "w") as f:
+            f.write(f"[Service]\nTimeoutStartSec={timeout}\n")
+        sh(["systemctl", "daemon-reload"])
+        j = job()
+        write_request_as_worker(j, "44.31.0.10", 443)
+        sh(["systemctl", "start", "qa-egress-helper.service"], check=False, timeout=60)
+        result = sh(["systemctl", "show", "-p", "Result", "--value", "qa-egress-helper.service"]).stdout.strip()
+        try:
+            grants = json.load(open("/var/lib/qa-egress/grants.json"))
+        except (OSError, ValueError):
+            grants = {}
+        applied = {f"{g['ip']}:{g['port']}" for g in grants.values() if g.get("applied", True) and g["expires_at"] > time.time()}
+        sets = {"host": set(elements(HOST_TABLE) or []), "netns": set(elements(NETNS_TABLE, pid) or [])}
+        ack = wait_ack(j, timeout=1)
+        tries.append({"timeout": timeout, "result": result, "applied": sorted(applied), "host": sorted(sets["host"]),
+                      "netns": sorted(sets["netns"]), "ack": ack["status"] if ack else None,
+                      "subset": sets["host"] <= applied and sets["netns"] <= applied,
+                      "granted_ack_implies_applied": (ack is None or ack["status"] != "granted") or "44.31.0.10:443" in applied})
+        sh(["systemctl", "reset-failed", "qa-egress-helper.service"], check=False)
+    os.unlink(f"{dropin}/lab-timeout.conf")
+    sh(["systemctl", "daemon-reload"])
+    after = sync()
+    final = {"host": elements(HOST_TABLE), "netns": elements(NETNS_TABLE, pid)}
+    grants = json.load(open("/var/lib/qa-egress/grants.json"))
+    consistent = set(final["host"] or []) <= {f"{g['ip']}:{g['port']}" for g in grants.values() if g.get("applied", True)}
+    units("start")
+    timed_out = sum(1 for x in tries if x["result"] == "timeout")
+    ok = timed_out >= 1 and all(x["subset"] and x["granted_ack_implies_applied"] for x in tries) and after["rc"] == 0 and consistent
+    record("T31", "Helper timeout (systemd TimeoutStartSec) during a pending grant: no orphan access",
+           "the service is killed by its start timeout at least once; after every attempt each allow-set ⊆ applied grants and a "
+           "granted ack only exists for an applied grant; after removing the lab drop-in the next pass is clean",
+           {"attempts": tries, "timed_out": timed_out, "sync_after": after, "final": final, "final_consistent": consistent}, ok)
+    clear_approvals()
+
+
 TESTS = {"T2": t2, "T2b": t2_e2e, "T3": t3, "T4": t4, "T5": t5, "T6": t6, "T7": t7, "T8": t8,
          "T10": lambda: t10_26("T10", "One host rule deleted: namespace layer still denies; helper detects digest change",
                                lambda r: r.get("comment") == "default deny"),
@@ -1466,7 +1524,7 @@ TESTS = {"T2": t2, "T2b": t2_e2e, "T3": t3, "T4": t4, "T5": t5, "T6": t6, "T7": 
          "T21": t21, "T22": t22, "T23": t23, "T24": t24, "T25": t25,
          "T26": lambda: t10_26("T26", "Host rule missing while namespace still denies: helper digest check flags it",
                                lambda r: "@never_v4" in json.dumps(r["expr"]) and '"ct"' not in json.dumps(r["expr"])),
-         "T27": t27, "T28": t28, "T29": t29, "T14": t14}
+         "T27": t27, "T28": t28, "T29": t29, "T31": t31, "T14": t14}
 
 
 def teardown():
