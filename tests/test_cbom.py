@@ -20,3 +20,14 @@ class CBOMTests(unittest.TestCase):
         self.assertEqual(inventory(source),inventory(source))
         source["target"]="different"
         self.assertNotEqual(inventory(source)["source_sha256"],inventory(report("tls"))["source_sha256"])
+
+    def test_cyclonedx_projection(self):
+        from quantumagility.cbom import cyclonedx
+        bom = cyclonedx(report("lab"))
+        self.assertEqual(bom["specVersion"],"1.6")
+        self.assertEqual(len({c["bom-ref"] for c in bom["components"]}),len(bom["components"]))
+        c = next(c for c in bom["components"] if c["name"]=="X25519MLKEM768")
+        self.assertIn({"name":"quantumagility:risk-class","value":"hybrid-pqc"},c["properties"])
+    def test_unknown_not_safe(self):
+        from quantumagility.cbom import risk
+        self.assertEqual(risk({"algorithm":"unknown","kind":"key-exchange","hybrid_kex":False}),"unclassified")

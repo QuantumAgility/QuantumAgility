@@ -42,3 +42,36 @@ def inventory(report):
             "cryptographic_assets":assets,"identity":identity,
             "coverage":{"endpoint_algorithms":"observed-only","software_dependencies":"not-assessed","private_keys":"not-collected","certificate_chain":"not-assessed"},
             "scope":"Unsigned inventory derived from supplied report; source authenticity not verified"}
+
+def risk(asset):
+    """Conservative algorithm classification, not an endpoint risk verdict."""
+    name = asset["algorithm"].lower()
+    kind = asset["kind"]
+    if kind == "key-exchange" and asset["hybrid_kex"] is True:
+        return "hybrid-pqc"
+    if kind in ("key-exchange", "handshake-signature", "host-key-algorithm"):
+        if any(x in name for x in ("rsa", "ecdsa", "ed25519", "ed448", "x25519", "curve25519", "diffie-hellman", "ecdh")) or name in ("p-256","p-384","p-521","x448"):
+            return "classical-public-key"
+    return "unclassified"
+
+def cyclonedx(report):
+    """CycloneDX 1.6 crypto-asset projection; schema validation is separate."""
+    cbom = inventory(report)
+    components = []
+    for asset in cbom["cryptographic_assets"]:
+        components.append({
+            "type":"cryptographic-asset", "bom-ref":asset["id"],
+            "name":asset["algorithm"],
+            "cryptoProperties":{"assetType":"algorithm"},
+            "properties":[
+                {"name":"quantumagility:kind","value":asset["kind"]},
+                {"name":"quantumagility:observations","value":",".join(asset["observations"])},
+                {"name":"quantumagility:risk-class","value":risk(asset)}
+            ]
+        })
+    return {"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+            "metadata":{"properties":[
+                {"name":"quantumagility:source-sha256","value":cbom["source_sha256"]},
+                {"name":"quantumagility:scope","value":cbom["scope"]},
+                {"name":"quantumagility:dependency-coverage","value":"not-assessed"}
+            ]},"components":components}
