@@ -7,7 +7,8 @@ tmp=$(mktemp -d)
 n=qa-standalone-$$
 trap 'docker rm -f -v "$n-tls" "$n-ssh" >/dev/null 2>&1 || true; docker network rm "$n" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
 chmod 755 "$tmp"
-python3 -m pip wheel --no-deps --wheel-dir "$tmp" .
+python3 -m venv "$tmp/build-venv"
+"$tmp/build-venv/bin/python" -m pip wheel --no-deps --wheel-dir "$tmp" .
 docker network create --internal "$n" >/dev/null
 docker run -d --name "$n-tls" --network "$n" --entrypoint sh "$image" -c 'openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=fixture.test -keyout /tmp/key -out /tmp/cert -days 1 >/dev/null 2>&1 && exec openssl s_server -accept 8443 -cert /tmp/cert -key /tmp/key -tls1_3 -groups X25519MLKEM768:X25519 -quiet -www' >/dev/null
 docker run -d --name "$n-ssh" --network "$n" --entrypoint sh "$sshimage" -c 'ssh-keygen -q -t ed25519 -N "" -f /tmp/host; ssh-keygen -q -t ed25519 -N "" -f /tmp/other; printf "%s\n" "Port 2222" "ListenAddress 0.0.0.0" "HostKey /tmp/host" "PidFile /tmp/sshd.pid" "StrictModes no" "UsePAM no" "PasswordAuthentication no" "KbdInteractiveAuthentication no" "PubkeyAuthentication no" "HostbasedAuthentication no" "PermitRootLogin no" > /tmp/sshd_config; exec /usr/sbin/sshd -D -e -f /tmp/sshd_config' >/dev/null
