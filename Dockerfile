@@ -12,12 +12,12 @@ RUN CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -buildvcs=false -o /go-pr
 FROM ${DEBIAN_IMAGE} AS base
 # APT paket sürümleri sabittir; Debian yeni güvenlik sürümü yayınladığında eski sürüm aynalardan
 # kalkabilir ve build bilinçli olarak başarısız olur (kontrollü güncelleme gerekir)
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN printf "%s\n" "deb http://deb.debian.org/debian trixie-backports main" > /etc/apt/sources.list.d/qa-backports.list && apt-get update && apt-get install -y --no-install-recommends \
       libzstd1=1.5.7+dfsg-1+deb13u1 login.defs=1:4.17.4-2+deb13u1 passwd=1:4.17.4-2+deb13u1 \
       python3=3.13.5-1 python3.13=3.13.5-2+deb13u5 libpython3.13-stdlib=3.13.5-2+deb13u5 \
       python3-venv=3.13.5-1 python3-pip-whl=25.1.1+dfsg-1 \
       openssl=3.5.10-1~deb13u1 libssl3t64=3.5.10-1~deb13u1 \
-      openssh-client=1:10.0p1-7+deb13u4 ca-certificates=20250419+deb13u1 \
+      openssh-client=1:10.6p2-1~bpo13+1 openssh-common=1:10.6p2-1~bpo13+1 ca-certificates=20250419+deb13u1 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.lock /opt/qa-build/requirements.lock

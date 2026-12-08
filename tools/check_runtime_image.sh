@@ -58,9 +58,9 @@ try:
 except OSError:
     problems.append("/tmp is not writable")
 if not os.path.exists("/app/staticfiles/.prebuilt"): problems.append("static files were not collected at build time")
-import subprocess
-check = subprocess.run(["/opt/qa/bin/pip", "check"], capture_output=True, text=True)
-if check.returncode != 0: problems.append("pip check: " + check.stdout.strip()[:200])
+import importlib.util
+if importlib.util.find_spec("pip") is not None or os.path.exists("/opt/qa/bin/pip"):
+    problems.append("runtime must not contain pip")
 if problems:
     print("\n".join(problems)); sys.exit(1)
 m = manifest
