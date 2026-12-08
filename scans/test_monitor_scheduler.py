@@ -40,3 +40,22 @@ class MonitorTests(TestCase):
         run.refresh_from_db()
         self.assertTrue(run.processed)
         self.assertEqual(run.result["verdict"],"INCONCLUSIVE")
+
+    @override_settings(QA_ACTIVE_SCANNER=True)
+    @patch("scans.monitor_scheduler.publish_remote")
+    def test_invalid_policy(self,publish):
+        self.plan.policy={}
+        self.plan.save()
+        self.assertEqual(tick(),"rejected")
+        publish.assert_not_called()
+    def test_dashboard(self):
+        self.assertEqual(self.client.get("/monitoring/").status_code,302)
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.get("/monitoring/").status_code,302)
+        from django_otp import DEVICE_ID_SESSION_KEY
+        from django_otp.plugins.otp_totp.models import TOTPDevice
+        device=TOTPDevice.objects.create(user=self.user,name="test",confirmed=True)
+        session=self.client.session
+        session[DEVICE_ID_SESSION_KEY]=device.persistent_id
+        session.save()
+        self.assertContains(self.client.get("/monitoring/"),"Continuous monitoring")

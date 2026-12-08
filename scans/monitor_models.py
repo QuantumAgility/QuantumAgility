@@ -10,6 +10,15 @@ class MonitorPlan(models.Model):
     next_due=models.DateTimeField(default=timezone.now,db_index=True)
     policy=models.JSONField()
     last_status=models.CharField(max_length=200,blank=True)
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        from quantumagility.readiness_policy import validate_policy
+        try:
+            validate_policy(self.policy)
+        except ValueError as exc:
+            raise ValidationError({"policy":str(exc)}) from exc
+        if self.authorization_id and (self.authorization.asset.scope!="remote" or self.authorization.mode not in ("tls","ssh")):
+            raise ValidationError({"authorization":"Remote TLS or SSH authorization required"})
 
 class MonitorRun(models.Model):
     plan=models.ForeignKey(MonitorPlan,on_delete=models.PROTECT)

@@ -1,0 +1,17 @@
+# Continuous monitoring
+
+Monitoring is opt-in. Create a disabled plan in Django admin, select an existing
+remote TLS/SSH authorization, enter a readiness policy, choose 1, 24 or 168 hours,
+then enable it. An active superuser with verified OTP is required for editing.
+
+Run `python manage.py monitor_tick` periodically in the web execution environment
+(e.g. every minute using an operator-managed timer). It collects terminal job
+results and submits at most one due job using the existing scanner broker.
+No timer is installed automatically. The scanner must already be explicitly
+enabled and authorized; monitoring never enables it. Busy or orphaned jobs block
+new submissions. Missed intervals are not replayed.
+
+Results and local alerts appear at /monitoring/. No email or webhook delivery
+is configured. A crash between database commit and broker publication can leave
+a queued job requiring existing operator recovery. Disable plans before changing
+targets; existing queued jobs are not cancelled by disabling a plan.

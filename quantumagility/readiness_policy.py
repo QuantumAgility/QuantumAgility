@@ -3,7 +3,7 @@ import hashlib
 from assessment import assess
 from evidence_bundle import canonical
 
-def evaluate(report, policy):
+def validate_policy(policy):
     if not isinstance(policy,dict) or set(policy)!={"schema","required","minimum_coverage","minimum_score"} or policy["schema"]!="qa-readiness-policy-1":
         raise ValueError("invalid policy schema")
     required=policy["required"]
@@ -12,6 +12,12 @@ def evaluate(report, policy):
     for key in ("minimum_coverage","minimum_score"):
         if type(policy[key]) is not int or not 0<=policy[key]<=100:
             raise ValueError("invalid threshold")
+    if not set(required)<= {"hybrid_availability","default_hybrid","pq_signature","symmetric_strength","identity_trust"}:
+        raise ValueError("unknown criterion")
+
+def evaluate(report, policy):
+    validate_policy(policy)
+    required=policy["required"]
     result=assess(report)
     readiness=result["quantum_readiness"]
     criteria={c["name"]:c for c in readiness["criteria"]}

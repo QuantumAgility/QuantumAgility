@@ -8,7 +8,7 @@ from .job_state import ACTIVE_STATES, transition, QUEUED, FAILED
 from .brokers import publish_remote
 from netpolicy import load_policy, NetworkPolicyError
 from quantumagility.monitoring import monitor
-from quantumagility.readiness_policy import evaluate
+from quantumagility.readiness_policy import evaluate, validate_policy
 
 def collect():
     for pk in MonitorRun.objects.filter(processed=False,job__status__in=("completed","failed")).values_list("pk",flat=True)[:100]:
@@ -43,9 +43,10 @@ def tick():
         if not plan: return "nothing due"
         auth=plan.authorization
         try:
+            validate_policy(plan.policy)
             policy=load_policy(settings.QA_NETWORK_POLICY)
             allowed=plan.owner.is_active and plan.owner.is_superuser and auth.asset.scope=="remote" and auth.mode in ("tls","ssh") and auth.permits(auth.mode,policy=policy) and plan.interval_hours in (1,24,168)
-        except NetworkPolicyError:
+        except (NetworkPolicyError, ValueError):
             allowed=False
         if not allowed:
             plan.enabled=False
