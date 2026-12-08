@@ -76,6 +76,11 @@ jobs:
           python3 -m unittest discover -s tests -p test_verify_image_archive.py
       - name: Image vulnerability security gate
         run: tools/ci_security_scan.sh qa-runtime:${{ github.run_id }} qa-probe:${{ github.run_id }}
+      - name: Create release candidate evidence manifest
+        if: success()
+        run: |
+          cd security-reports
+          sha256sum runtime.raw.json probe.raw.json runtime.image-id probe.image-id > SHA256SUMS
       - name: Upload security reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -92,3 +97,33 @@ jobs:
           docker image rm qa-ci-ssh:${{ github.run_id }} || true
           docker image rm qa-runtime:${{ github.run_id }} || true
           docker image rm qa-ci:${{ github.run_id }} || true
+
+  sign-evidence:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: security-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence
+      - uses: sigstore/cosign-installer@d7543c93d881b35a8faa02e8e3605f69b7a1ce62 # v3.10.0
+        with:
+          cosign-release: v3.1.6
+      - name: Sign and verify evidence manifest
+        env:
+          EXPECTED_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/ci.yml@refs/heads/main
+        run: |
+          cd evidence
+          sha256sum --check SHA256SUMS
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "$EXPECTED_IDENTITY" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-security-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 30
