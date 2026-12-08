@@ -30,48 +30,6 @@
       "pkg:deb/debian/ncurses-bin@6.5%2B20250216-2?arch=amd64&distro=debian-13.8"
     ],
     [
-      "CVE-2026-106553",
-      "openssh-client",
-      "1:10.6p2-1~bpo13+1",
-      "HIGH",
-      "pkg:deb/debian/openssh-client@10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13.8&epoch=1"
-    ],
-    [
-      "CVE-2026-106553",
-      "openssh-common",
-      "1:10.6p2-1~bpo13+1",
-      "HIGH",
-      "pkg:deb/debian/openssh-common@10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13.8&epoch=1"
-    ],
-    [
-      "CVE-2026-106555",
-      "openssh-client",
-      "1:10.6p2-1~bpo13+1",
-      "HIGH",
-      "pkg:deb/debian/openssh-client@10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13.8&epoch=1"
-    ],
-    [
-      "CVE-2026-106555",
-      "openssh-common",
-      "1:10.6p2-1~bpo13+1",
-      "HIGH",
-      "pkg:deb/debian/openssh-common@10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13.8&epoch=1"
-    ],
-    [
-      "CVE-2026-106583",
-      "openssh-client",
-      "1:10.6p2-1~bpo13+1",
-      "HIGH",
-      "pkg:deb/debian/openssh-client@10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13.8&epoch=1"
-    ],
-    [
-      "CVE-2026-106583",
-      "openssh-common",
-      "1:10.6p2-1~bpo13+1",
-      "HIGH",
-      "pkg:deb/debian/openssh-common@10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13.8&epoch=1"
-    ],
-    [
       "CVE-2026-113351",
       "libexpat1",
       "2.9.0-1~deb13u1",
@@ -273,34 +231,6 @@
       "2.3.2-2+b1",
       "HIGH",
       "pkg:deb/debian/libacl1@2.3.2-2%2Bb1?arch=amd64&distro=debian-13.8"
-    ],
-    [
-      "CVE-2026-59999",
-      "openssh-client",
-      "1:10.6p2-1~bpo13+1",
-      "HIGH",
-      "pkg:deb/debian/openssh-client@10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13.8&epoch=1"
-    ],
-    [
-      "CVE-2026-59999",
-      "openssh-common",
-      "1:10.6p2-1~bpo13+1",
-      "HIGH",
-      "pkg:deb/debian/openssh-common@10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13.8&epoch=1"
-    ],
-    [
-      "CVE-2026-60000",
-      "openssh-client",
-      "1:10.6p2-1~bpo13+1",
-      "HIGH",
-      "pkg:deb/debian/openssh-client@10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13.8&epoch=1"
-    ],
-    [
-      "CVE-2026-60000",
-      "openssh-common",
-      "1:10.6p2-1~bpo13+1",
-      "HIGH",
-      "pkg:deb/debian/openssh-common@10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13.8&epoch=1"
     ],
     [
       "CVE-2026-7210",
