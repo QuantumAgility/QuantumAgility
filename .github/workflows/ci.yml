@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   test:
-    runs-on: [self-hosted, linux, x64, quantumagility-ci]
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

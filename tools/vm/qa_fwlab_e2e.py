@@ -223,6 +223,33 @@ def run():
               "elements_during": seen, "elements_after": after, "acks": ack_docs, "helper_journal": in_journal}, ok,
              counters=k.delta(s0, s1))
 
+    # Monitoring uses the same real worker and operator-approved fixture.
+    scheduled = django(r"""
+from scans.models import Authorization, MonitorPlan, MonitorRun
+from scans.monitor_scheduler import tick
+auth=Authorization.objects.get(pk=AUTH)
+plan=MonitorPlan.objects.create(authorization=auth,owner=auth.approved_by,enabled=True,
+    policy={"schema":"qa-readiness-policy-1","required":["default_hybrid"],"minimum_score":0,"minimum_coverage":0})
+status=tick()
+print(json.dumps({"status":status,"job":MonitorRun.objects.get(plan=plan).job_id}))
+""".replace("AUTH",str(seed["approved-tls"]["auth"])), PRODUCER)
+    observed = wait_job(scheduled["job"]) if "job" in scheduled else {}
+    collected = django(r"""
+from scans.monitor_scheduler import collect
+from scans.monitor_notifications import alerts
+from scans.models import MonitorRun
+collect()
+run=MonitorRun.objects.get(job_id=JOB)
+print(json.dumps({"processed":run.processed,"verdict":run.result.get("verdict"),"alerts":alerts()}))
+""".replace("JOB",str(scheduled.get("job",0))), READER)
+    k.record("E5","Scheduled monitoring through real scanner and persistent notification export",
+             "completed scan, processed observation, exported baseline alert, empty kernel grants",
+             {"scheduled":scheduled,"observed":observed,"collected":collected},
+             scheduled.get("status")=="submitted" and observed.get("status")=="completed"
+             and collected.get("processed") is True and collected.get("verdict") in ("PASS","FAIL","INCONCLUSIVE")
+             and any(a["job_id"]==scheduled.get("job") and {"kind":"baseline"} in a["events"] for a in collected.get("alerts",{}).get("alerts",[]))
+             and k.elements(k.HOST_TABLE)==[] and k.elements(k.NETNS_TABLE,pid)==[])
+
     # --- E2: onaysız hedef (yetki var, operatör egress onayı yok) → kernel izni yok, probe çağrılmaz ---
     n0 = k.fx_log_len()
     s2 = k.snap(pid)
