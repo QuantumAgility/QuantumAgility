@@ -65,7 +65,7 @@ USER 65534:65534
 
 FROM base AS runtime
 # Runtime does not install Python packages; retain pip only in the test stage.
-RUN /opt/qa/bin/python -m pip uninstall -y pip && apt-get purge -y python3-pip-whl && rm -rf /var/lib/apt/lists/*
+RUN /opt/qa/bin/python -m pip uninstall -y pip && apt-get purge -y python3-pip-whl python3-setuptools-whl && rm -rf /var/lib/apt/lists/*
 # Gunicorn hiçbir eşi forwarder saymaz: varsayılan (127.0.0.1,::1) loopback'ten gelen X-Forwarded-Proto ile
 # wsgi.url_scheme'i https yapar ve Django başlık yokken buna döner. Proxy güveni yalnızca Django'daki
 # TrustedProxyHeaders + QA_TRUSTED_PROXY_IPS ile verilir (docs/trusted-proxy-security.md).
