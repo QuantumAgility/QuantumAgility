@@ -69,3 +69,16 @@ class MonitorTests(TestCase):
         call_command("monitor_loop",once=True,stdout=output)
         self.assertIn("scanner disabled",output.getvalue())
         self.assertFalse(Job.objects.exists())
+
+    def test_alert_cursor(self):
+        from .monitor_notifications import alerts
+        job=Job.objects.create(mode="tls",authorization=self.auth,requested_by=self.user)
+        run=MonitorRun.objects.create(plan=self.plan,job=job,policy=self.plan.policy)
+        self.assertEqual(alerts()["next_cursor"],0)
+        run.processed=True
+        run.result={"verdict":"FAIL","events":[{"kind":"policy_not_satisfied","detail":"not exported"}]}
+        run.save()
+        data=alerts()
+        self.assertEqual(data["next_cursor"],run.pk)
+        self.assertEqual(data["alerts"][0]["events"],[{"kind":"policy_not_satisfied"}])
+        self.assertEqual(alerts(run.pk)["alerts"],[])

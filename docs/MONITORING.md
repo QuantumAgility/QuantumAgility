@@ -22,3 +22,11 @@ Start the monitor service only after deploying the new image and migrations:
 env-file and compose-file arguments as the existing installation).
 It runs every 60 seconds, uses the existing producer credentials and backend
 network, exposes no port, and does not activate the remote scanner profile.
+
+## Notification relay
+An operator can run `python manage.py monitor_alerts --after 0` to export
+a bounded JSON batch. Persist next_cursor only after downstream delivery.
+The export omits target addresses and raw evidence. Unprocessed runs block
+cursor advancement to avoid skipping late results; orphaned jobs need operator
+recovery. The relay is external: no SMTP or arbitrary webhook network access
+is granted to the monitoring container.
