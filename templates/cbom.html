@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block breadcrumb %}Cryptographic inventory{% endblock %}
+{% block content %}
+<section class="hero"><h1>Cryptographic Bill of Materials</h1><p>Latest 50 TLS and SSH scan snapshots. Observed algorithms only; unsigned inventory, not certification.</p></section>
+{% for row in rows %}
+<section class="panel"><h2>{{ row.scan.target }} · {{ row.scan.mode|upper }}</h2><p>Report #{{ row.scan.pk }} · {{ row.scan.created }}</p>
+{% if row.inventory %}
+<p>Identity trust verified: {{ row.inventory.identity.trust_verified|yesno:"Yes,No,Unknown" }}</p>
+<table><thead><tr><th>Algorithm</th><th>Kind</th><th>Observations</th></tr></thead><tbody>
+{% for asset in row.inventory.cryptographic_assets %}<tr><td>{{ asset.algorithm }}</td><td>{{ asset.kind }}</td><td>{{ asset.observations|join:", " }}</td></tr>{% endfor %}
+</tbody></table>
+<p><a href="{% url 'cbom_download' row.scan.pk 'native' %}">Native JSON</a> · <a href="{% url 'cbom_download' row.scan.pk 'cyclonedx' %}">CycloneDX 1.6</a></p>
+{% else %}<p>Inventory unavailable for this report.</p>{% endif %}</section>
+{% empty %}<section class="panel">No TLS or SSH scan reports available.</section>{% endfor %}
+{% endblock %}

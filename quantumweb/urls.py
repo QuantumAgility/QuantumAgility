@@ -23,3 +23,6 @@ from scans.security_views import active_sessions, terminate_session
 urlpatterns += [path('security/sessions/', active_sessions, name='active_sessions'), path('security/sessions/terminate/', terminate_session, name='terminate_session')]
 from scans.security_views import terminate_other_sessions, export_events
 urlpatterns += [path('security/sessions/terminate-others/', terminate_other_sessions, name='terminate_other_sessions'), path('security/export/<str:format>/', export_events, name='export_events')]
+
+from scans.cbom_views import dashboard as cbom_dashboard, download as cbom_download
+urlpatterns += [path("cbom/",cbom_dashboard,name="cbom_dashboard"),path("cbom/<int:pk>/<str:format>/",cbom_download,name="cbom_download")]
