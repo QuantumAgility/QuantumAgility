@@ -82,3 +82,23 @@ class MonitorTests(TestCase):
         self.assertEqual(data["next_cursor"],run.pk)
         self.assertEqual(data["alerts"][0]["events"],[{"kind":"policy_not_satisfied"}])
         self.assertEqual(alerts(run.pk)["alerts"],[])
+
+    def test_completed_observation_pipeline(self):
+        from .models import Scan
+        from .monitor_notifications import alerts
+        for day,group in [(1,"X25519"),(2,"X25519MLKEM768")]:
+            report={"version":"0.2.0","mode":"tls","target":"fixture.invalid","port":443,
+                    "timestamp":f"2026-12-0{day}T00:00:00+00:00",
+                    "result":{"baseline":{"established":True,"negotiated_group":group,"evidence":{"output":"Ciphersuite: TLS_AES_256_GCM_SHA384"}},
+                    "verified_hybrid_groups":[group] if day==2 else [],"verified_classical_groups":["X25519"],"certificate":{"trust_verified":False}}}
+            scan=Scan.objects.create(mode="tls",target="fixture.invalid",evidence=report)
+            job=Job.objects.create(mode="tls",authorization=self.auth,requested_by=self.user,status="completed",scan=scan)
+            run=MonitorRun.objects.create(plan=self.plan,job=job,policy=self.plan.policy)
+            collect()
+            run.refresh_from_db()
+            self.assertTrue(run.processed)
+            self.assertEqual(run.result["verdict"],"FAIL" if day==1 else "PASS")
+        self.assertIn("policy_transition",[e["kind"] for e in run.result["events"]])
+        self.assertEqual(len(alerts()["alerts"]),2)
+        collect()
+        self.assertEqual(len(alerts()["alerts"]),2)
