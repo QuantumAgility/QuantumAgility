@@ -69,7 +69,15 @@ jobs:
         # Production ile aynı yol: lab pipeline runtime image içinde çalışır
         run: docker run --rm --network none qa-runtime:${{ github.run_id }} python lab_pipeline.py full > lab-result.json
       - name: Check laboratory outcomes
-        run: python3 -c 'import json; r=json.load(open("lab-result.json")); assert all(r[k]["counts"]["FAIL"]==0 and r[k]["counts"]["INCONCLUSIVE"]==0 for k in ("wire","cross","validation")); assert r["fire"]["passed"] and r["lifecycle"]["passed"]; assert all(s["verified"] for s in r["verification"]["signatures"].values())'
+        run: python3 tools/check_lab_outcomes.py lab-result.json
+      - name: Upload laboratory evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: laboratory-result-${{ github.run_id }}-${{ github.run_attempt }}
+          path: lab-result.json
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Security gate unit tests
         run: |
           python3 -m unittest discover -s tests -p test_signed_vex_gate.py
