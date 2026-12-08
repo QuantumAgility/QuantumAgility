@@ -1,0 +1,53 @@
+name: Reviewed security evidence
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Original CI run ID with signed image review
+        required: true
+        type: string
+      attempt:
+        description: Original CI attempt
+        required: true
+        default: '1'
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Validate original CI run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          ATTEMPT: ${{ inputs.attempt }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$ATTEMPT" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT" > /tmp/run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" > /tmp/jobs.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open('/tmp/run.json')); j=json.load(open('/tmp/jobs.json'))
+          assert r['path']=='.github/workflows/ci.yml' and r['conclusion']=='failure'
+          job,=[x for x in j['jobs'] if x['name']=='test']
+          assert [s['name'] for s in job['steps'] if s['conclusion']=='failure']==['Image vulnerability security gate']
+          assert all(s['conclusion']=='success' for s in job['steps'] if s['number'] < next(t['number'] for t in job['steps'] if t['name']=='Image vulnerability security gate'))
+          PY
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+          name: security-reports-${{ inputs.run_id }}-${{ inputs.attempt }}
+          path: evidence
+      - name: Verify exact signed review
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+        run: python3 tools/verify_reviewed_ci.py evidence "security/vex/reviews/$RUN_ID"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reviewed-security-evidence
+          path: evidence/
+          if-no-files-found: error

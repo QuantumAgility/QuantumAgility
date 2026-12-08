@@ -1,0 +1,195 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/Abktya/quantum_agility/security/vex/openssh-2026-60002",
+  "author": "QuantumAgility maintainers",
+  "timestamp": "2026-12-08T19:08:20.924099+00:00",
+  "version": 4,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2026-60002"
+      },
+      "products": [
+        {
+          "@id": "urn:quantumagility:docker-image-config:sha256:50398b7159f66bca0066b3c80505fdb3668ee488d214b8ecb88b9e9066abb3f5:runtime",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/openssh-client@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            },
+            {
+              "@id": "pkg:deb/debian/openssh-common@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            }
+          ]
+        },
+        {
+          "@id": "urn:quantumagility:docker-image-config:sha256:337e417fe3f3b4242b658816872d3bbde50988de5a8c075869307a40d5aa0b00:probe",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/openssh-client@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            },
+            {
+              "@id": "pkg:deb/debian/openssh-common@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Debian tracker unstable fixed version 1:10.4p1-1; installed 1:10.6p2-1~bpo13+1 is official rebuild of 1:10.6p2-1. https://security-tracker.debian.org/tracker/CVE-2026-60002; https://tracker.debian.org/news/1832317/accepted-openssh-1106p2-1bpo131-amd64-source-into-stable-backports/. Exact CI image scope only."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-59999"
+      },
+      "products": [
+        {
+          "@id": "urn:quantumagility:docker-image-config:sha256:50398b7159f66bca0066b3c80505fdb3668ee488d214b8ecb88b9e9066abb3f5:runtime",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/openssh-client@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            },
+            {
+              "@id": "pkg:deb/debian/openssh-common@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            }
+          ]
+        },
+        {
+          "@id": "urn:quantumagility:docker-image-config:sha256:337e417fe3f3b4242b658816872d3bbde50988de5a8c075869307a40d5aa0b00:probe",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/openssh-client@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            },
+            {
+              "@id": "pkg:deb/debian/openssh-common@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Debian tracker unstable fixed version 1:10.4p1-1; installed 1:10.6p2-1~bpo13+1 is official rebuild of 1:10.6p2-1. https://security-tracker.debian.org/tracker/CVE-2026-59999; https://tracker.debian.org/news/1832317/accepted-openssh-1106p2-1bpo131-amd64-source-into-stable-backports/. Exact CI image scope only."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-60000"
+      },
+      "products": [
+        {
+          "@id": "urn:quantumagility:docker-image-config:sha256:50398b7159f66bca0066b3c80505fdb3668ee488d214b8ecb88b9e9066abb3f5:runtime",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/openssh-client@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            },
+            {
+              "@id": "pkg:deb/debian/openssh-common@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            }
+          ]
+        },
+        {
+          "@id": "urn:quantumagility:docker-image-config:sha256:337e417fe3f3b4242b658816872d3bbde50988de5a8c075869307a40d5aa0b00:probe",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/openssh-client@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            },
+            {
+              "@id": "pkg:deb/debian/openssh-common@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Debian tracker unstable fixed version 1:10.4p1-1; installed 1:10.6p2-1~bpo13+1 is official rebuild of 1:10.6p2-1. https://security-tracker.debian.org/tracker/CVE-2026-60000; https://tracker.debian.org/news/1832317/accepted-openssh-1106p2-1bpo131-amd64-source-into-stable-backports/. Exact CI image scope only."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-106553"
+      },
+      "products": [
+        {
+          "@id": "urn:quantumagility:docker-image-config:sha256:50398b7159f66bca0066b3c80505fdb3668ee488d214b8ecb88b9e9066abb3f5:runtime",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/openssh-client@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            },
+            {
+              "@id": "pkg:deb/debian/openssh-common@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            }
+          ]
+        },
+        {
+          "@id": "urn:quantumagility:docker-image-config:sha256:337e417fe3f3b4242b658816872d3bbde50988de5a8c075869307a40d5aa0b00:probe",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/openssh-client@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            },
+            {
+              "@id": "pkg:deb/debian/openssh-common@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Debian tracker unstable fixed version 1:10.6p1-1; installed 1:10.6p2-1~bpo13+1 is official rebuild of 1:10.6p2-1. https://security-tracker.debian.org/tracker/CVE-2026-106553; https://tracker.debian.org/news/1832317/accepted-openssh-1106p2-1bpo131-amd64-source-into-stable-backports/. Exact CI image scope only."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-106555"
+      },
+      "products": [
+        {
+          "@id": "urn:quantumagility:docker-image-config:sha256:50398b7159f66bca0066b3c80505fdb3668ee488d214b8ecb88b9e9066abb3f5:runtime",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/openssh-client@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            },
+            {
+              "@id": "pkg:deb/debian/openssh-common@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            }
+          ]
+        },
+        {
+          "@id": "urn:quantumagility:docker-image-config:sha256:337e417fe3f3b4242b658816872d3bbde50988de5a8c075869307a40d5aa0b00:probe",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/openssh-client@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            },
+            {
+              "@id": "pkg:deb/debian/openssh-common@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Debian tracker unstable fixed version 1:10.6p1-1; installed 1:10.6p2-1~bpo13+1 is official rebuild of 1:10.6p2-1. https://security-tracker.debian.org/tracker/CVE-2026-106555; https://tracker.debian.org/news/1832317/accepted-openssh-1106p2-1bpo131-amd64-source-into-stable-backports/. Exact CI image scope only."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-106583"
+      },
+      "products": [
+        {
+          "@id": "urn:quantumagility:docker-image-config:sha256:50398b7159f66bca0066b3c80505fdb3668ee488d214b8ecb88b9e9066abb3f5:runtime",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/openssh-client@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            },
+            {
+              "@id": "pkg:deb/debian/openssh-common@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            }
+          ]
+        },
+        {
+          "@id": "urn:quantumagility:docker-image-config:sha256:337e417fe3f3b4242b658816872d3bbde50988de5a8c075869307a40d5aa0b00:probe",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/openssh-client@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            },
+            {
+              "@id": "pkg:deb/debian/openssh-common@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Debian tracker unstable fixed version 1:10.6p1-1; installed 1:10.6p2-1~bpo13+1 is official rebuild of 1:10.6p2-1. https://security-tracker.debian.org/tracker/CVE-2026-106583; https://tracker.debian.org/news/1832317/accepted-openssh-1106p2-1bpo131-amd64-source-into-stable-backports/. Exact CI image scope only."
+    }
+  ]
+}
