@@ -97,6 +97,22 @@ services:
       init:
         condition: service_completed_successfully
     restart: unless-stopped
+  monitor:
+    profiles: ["monitoring"]
+    <<: *app
+    environment:
+      <<: *app-env
+      QA_BROKER_URL_FILE: /run/secrets/broker-url
+      QA_SCANNER_BROKER_URL_FILE: /run/secrets/scanner-broker-url
+    secrets:
+      - {source: broker-lab-web, target: broker-url}
+      - {source: broker-scanner-web, target: scanner-broker-url}
+    command: ["python","manage.py","monitor_loop"]
+    networks: [backend]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    restart: unless-stopped
   worker:
     <<: *app
     environment:

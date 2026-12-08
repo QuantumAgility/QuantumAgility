@@ -11,7 +11,7 @@ from quantumagility.monitoring import monitor
 from quantumagility.readiness_policy import evaluate, validate_policy
 
 def collect():
-    for pk in MonitorRun.objects.filter(processed=False,job__status__in=("completed","failed")).values_list("pk",flat=True)[:100]:
+    for pk in MonitorRun.objects.filter(processed=False,job__status__in=("completed","failed")).order_by("pk").values_list("pk",flat=True)[:100]:
         with transaction.atomic():
             run=MonitorRun.objects.select_for_update(of=("self",)).select_related("job__scan").get(pk=pk)
             if run.processed: continue
@@ -26,6 +26,8 @@ def collect():
                     else:
                         decision=evaluate(job.scan.evidence,run.policy)
                         result={"verdict":decision["verdict"],"events":[{"kind":"baseline"}],"decision":decision}
+                        if decision["verdict"]!="PASS":
+                            result["events"].append({"kind":"policy_not_satisfied","verdict":decision["verdict"]})
             except (ValueError,TypeError,KeyError,AttributeError):
                 result={"verdict":"INCONCLUSIVE","events":[{"kind":"evaluation_failed"}]}
             run.result=result
@@ -62,4 +64,5 @@ def tick():
         publish_remote(job.pk)
     except Exception:
         transition(job.pk,QUEUED,FAILED,error="Monitoring queue unavailable")
+        return "publication failed"
     return "submitted"

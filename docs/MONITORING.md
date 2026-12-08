@@ -15,3 +15,10 @@ Results and local alerts appear at /monitoring/. No email or webhook delivery
 is configured. A crash between database commit and broker publication can leave
 a queued job requiring existing operator recovery. Disable plans before changing
 targets; existing queued jobs are not cancelled by disabling a plan.
+
+Alternatively the self-host Compose file provides an opt-in `monitoring` profile.
+Start the monitor service only after deploying the new image and migrations:
+`docker compose --profile monitoring up -d monitor` (include the same project,
+env-file and compose-file arguments as the existing installation).
+It runs every 60 seconds, uses the existing producer credentials and backend
+network, exposes no port, and does not activate the remote scanner profile.

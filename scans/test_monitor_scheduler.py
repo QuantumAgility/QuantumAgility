@@ -59,3 +59,13 @@ class MonitorTests(TestCase):
         session[DEVICE_ID_SESSION_KEY]=device.persistent_id
         session.save()
         self.assertContains(self.client.get("/monitoring/"),"Continuous monitoring")
+
+    @override_settings(QA_ACTIVE_SCANNER=False)
+    @patch("scans.management.commands.monitor_loop.close_old_connections")
+    def test_loop_once(self,close):
+        from django.core.management import call_command
+        from io import StringIO
+        output=StringIO()
+        call_command("monitor_loop",once=True,stdout=output)
+        self.assertIn("scanner disabled",output.getvalue())
+        self.assertFalse(Job.objects.exists())
