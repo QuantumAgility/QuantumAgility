@@ -15,7 +15,7 @@ Experimental, evidence-based post-quantum cryptography (PQC) diagnostics and cry
 ## Build
 
 ```bash
-cd /mnt/nvme2/quantumagility
+cd /opt/quantumagility
 docker build -f Dockerfile.pqc -t quantumagility:pqc-0.4 .
 docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
   --memory 256m --cpus 1 --entrypoint python3 quantumagility:pqc-0.4 /app/fire_drill.py
@@ -62,7 +62,7 @@ python3 assessment.py reports/tls-v02.json
 
 ## License and privacy
 
-QuantumAgility is licensed under AGPL-3.0-only (see LICENSE). The project is designed for self-hosted local processing, without mandatory cloud services or telemetry. See PRIVACY.md for the policy and current limitations.
+QuantumAgility is licensed under Apache-2.0 (see LICENSE). The project is designed for self-hosted local processing, without mandatory cloud services or telemetry. See PRIVACY.md for the policy and current limitations.
 
 ## Self-hosted Compose preview
 

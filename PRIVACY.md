@@ -1,6 +1,6 @@
 # Privacy and self-hosting policy
 
-QuantumAgility is designed for self-hosted operation under AGPL-3.0-only.
+QuantumAgility is designed for self-hosted operation under Apache-2.0.
 
 - Scan execution, evidence storage, assessment and report generation must run within infrastructure controlled by the operator.
 - No mandatory cloud account, telemetry, remote analytics, or external AI service.
