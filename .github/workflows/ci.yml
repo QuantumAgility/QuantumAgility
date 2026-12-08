@@ -70,6 +70,8 @@ jobs:
         run: docker run --rm --network none qa-runtime:${{ github.run_id }} python lab_pipeline.py full > lab-result.json
       - name: Check laboratory outcomes
         run: python3 -c 'import json; r=json.load(open("lab-result.json")); assert all(r[k]["counts"]["FAIL"]==0 and r[k]["counts"]["INCONCLUSIVE"]==0 for k in ("wire","cross","validation")); assert r["fire"]["passed"] and r["lifecycle"]["passed"]; assert all(s["verified"] for s in r["verification"]["signatures"].values())'
+      - name: Image vulnerability security gate
+        run: tools/ci_security_scan.sh qa-runtime:${{ github.run_id }} qa-probe:${{ github.run_id }}
       - name: Cleanup
         if: always()
         run: |
