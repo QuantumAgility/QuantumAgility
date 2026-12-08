@@ -1,7 +1,7 @@
 # Yalnızca üst seviye bağımlılıklar: requirements.lock bu dosyadan pip-compile --generate-hashes ile üretilir.
 # Image'lar requirements.lock'u --require-hashes ile kurar; güncelleme: docs/reproducible-builds.md
 Django==5.2.20
-djangorestframework==3.16.1
+djangorestframework==3.18.2
 psycopg[binary]==3.3.9
 gunicorn==23.0.0
 whitenoise==6.12.0
