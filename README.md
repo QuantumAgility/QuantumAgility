@@ -1,5 +1,11 @@
 # QuantumAgility
 
+**v1.0.0 release candidate — publication validation pending.**
+
+QuantumAgility is a self-hosted toolkit for TLS and SSH cryptographic observations, post-quantum readiness analysis, cryptographic inventory, evidence verification and authorized monitoring.
+
+See [standalone usage](docs/STANDALONE.md), [monitoring](docs/MONITORING.md), [security policy](SECURITY.md), [changelog](CHANGELOG.md) and [roadmap](ROADMAP.md).
+
 Experimental, evidence-based post-quantum cryptography (PQC) diagnostics and crypto-agility research.
 
 > **Prototype, not a security certification.** Only scan systems you own or are authorized to assess. Endpoint observations are not proof of system-wide quantum safety.
