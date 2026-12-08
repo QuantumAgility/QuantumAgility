@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 
-APT_PACKAGES = ("python3", "python3.13", "libpython3.13-stdlib", "python3-venv", "python3-pip-whl",
+APT_PACKAGES = ("python3", "python3.13", "libpython3.13-stdlib", "python3-venv",
                 "openssl", "libssl3t64", "openssh-client", "ca-certificates")
 
 
