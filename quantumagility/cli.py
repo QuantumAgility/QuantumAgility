@@ -32,6 +32,12 @@ def main(argv=None):
         else:
             p.add_argument("--ssh-host-key", help="trusted OpenSSH public key text")
     sub.add_parser("assess").add_argument("report")
+    policy = sub.add_parser("readiness-policy")
+    policy.add_argument("report")
+    policy.add_argument("policy")
+    profile = sub.add_parser("profile")
+    profile.add_argument("report")
+    profile.add_argument("name")
     sub.add_parser("cbom-certificates").add_argument("file")
     cb = sub.add_parser("cbom")
     cb.add_argument("report")
@@ -73,6 +79,16 @@ def main(argv=None):
             from evidence_bundle import read
             from strict_json import strict_loads
             result = (cyclonedx if a.format == "cyclonedx" else inventory)(strict_loads(read(a.report)))
+        elif a.command in ("readiness-policy", "profile"):
+            from evidence_bundle import read
+            from strict_json import strict_loads
+            doc = strict_loads(read(a.report))
+            if a.command == "profile":
+                from .profiles import evaluate
+                result = evaluate(doc, a.name)
+            else:
+                from .readiness_policy import evaluate
+                result = evaluate(doc, strict_loads(read(a.policy)))
         elif a.command == "assess":
             result = assess_file(a.report)
         elif a.command in ("dsse-sign", "dsse-verify", "cbom-sign", "cbom-verify"):
