@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Base image'lar doğrulanmış digest ile sabitlenmiştir; güncelleme prosedürü: docs/reproducible-builds.md
 # Hedefler: "runtime" (varsayılan, production) ve "test" (CI; testler, fixture'lar ve araçlar dahil)
-ARG GO_IMAGE=golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437
+ARG GO_IMAGE=golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52
 ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 FROM ${GO_IMAGE} AS go_build
@@ -13,6 +13,7 @@ FROM ${DEBIAN_IMAGE} AS base
 # APT paket sürümleri sabittir; Debian yeni güvenlik sürümü yayınladığında eski sürüm aynalardan
 # kalkabilir ve build bilinçli olarak başarısız olur (kontrollü güncelleme gerekir)
 RUN apt-get update && apt-get install -y --no-install-recommends \
+      libzstd1=1.5.7+dfsg-1+deb13u1 login.defs=1:4.17.4-2+deb13u1 passwd=1:4.17.4-2+deb13u1 \
       python3=3.13.5-1 python3.13=3.13.5-2+deb13u5 libpython3.13-stdlib=3.13.5-2+deb13u5 \
       python3-venv=3.13.5-1 python3-pip-whl=25.1.1+dfsg-1 \
       openssl=3.5.10-1~deb13u1 libssl3t64=3.5.10-1~deb13u1 \
@@ -63,6 +64,8 @@ RUN mkdir -p /app/staticfiles && chown -R 65534:65534 /app/staticfiles
 USER 65534:65534
 
 FROM base AS runtime
+# Runtime does not install Python packages; retain pip only in the test stage.
+RUN /opt/qa/bin/python -m pip uninstall -y pip && apt-get purge -y python3-pip-whl && rm -rf /var/lib/apt/lists/*
 # Gunicorn hiçbir eşi forwarder saymaz: varsayılan (127.0.0.1,::1) loopback'ten gelen X-Forwarded-Proto ile
 # wsgi.url_scheme'i https yapar ve Django başlık yokken buna döner. Proxy güveni yalnızca Django'daki
 # TrustedProxyHeaders + QA_TRUSTED_PROXY_IPS ile verilir (docs/trusted-proxy-security.md).
