@@ -1,0 +1,7 @@
+cff-version: 1.2.0
+message: "If you use this software in research, please cite it."
+title: QuantumAgility
+authors:
+  - name: QuantumAgility contributors
+license: Apache-2.0
+type: software
