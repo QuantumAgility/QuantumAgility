@@ -1,0 +1,40 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/Abktya/quantum_agility/security/vex/openssh-2026-60002",
+  "author": "QuantumAgility maintainers",
+  "timestamp": "2026-12-08T10:16:15Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2026-60002"
+      },
+      "products": [
+        {
+          "@id": "urn:quantumagility:docker-image-config:sha256:4838f240f35d8f06ef7ad54572b88005af789ed0755f2918b11274e2b2236a6c:runtime",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/openssh-client@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            },
+            {
+              "@id": "pkg:deb/debian/openssh-common@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            }
+          ]
+        },
+        {
+          "@id": "urn:quantumagility:docker-image-config:sha256:24da4856038a80805810fa25859dac799c835753d969ab54c5d7eab426a3390c:probe",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/debian/openssh-client@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            },
+            {
+              "@id": "pkg:deb/debian/openssh-common@1%3A10.6p2-1~bpo13%2B1?arch=amd64&distro=debian-13"
+            }
+          ]
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Debian tracker identifies 1:10.4p1-1 as fixed; installed official backports packages are 1:10.6p2-1~bpo13+1. See https://security-tracker.debian.org/tracker/CVE-2026-60002 and https://tracker.debian.org/news/1832317/accepted-openssh-1106p2-1bpo131-amd64-source-into-stable-backports/. Scope is exact tested local image configuration IDs, not future builds."
+    }
+  ]
+}
