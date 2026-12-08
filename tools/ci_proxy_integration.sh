@@ -5,9 +5,12 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 N=qa-proxy-$$; W=$(mktemp -d); chmod 755 "$W"; PW=$(openssl rand -hex 24)
 cleanup(){ docker rm -fv "$N-db" "$N-web" "$N-proxy" >/dev/null 2>&1 || true; docker network rm "$N-front" "$N-back" >/dev/null 2>&1 || true; rm -rf "$W"; }; trap cleanup EXIT
 # Dedicated test networks, no published ports, no production bridge names.
+# Allocate the proxy first and trust its actual Docker-assigned address.
 docker network create --internal "$N-front" >/dev/null
-SUBNET=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' "$N-front")
-read -r PROXY_IP WEB_IP < <(python3 -c 'import ipaddress,sys; n=ipaddress.IPv4Network(sys.argv[1]); print(n[2], n[3])' "$SUBNET")
+docker create --name "$N-proxy" --network "$N-front" --network-alias qa.test -e QA_TLS_HOST=qa.test -e QA_TLS_PORT=8443 -v "$HERE/Caddyfile:/etc/caddy/Caddyfile:ro" "$CADDY" >/dev/null
+docker start "$N-proxy" >/dev/null
+PROXY_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$N-proxy")
+python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$PROXY_IP"
 docker network create --internal "$N-back" >/dev/null
 docker run -d --name "$N-db" --network "$N-back" -e POSTGRES_USER=quantumagility -e POSTGRES_DB=quantumagility -e POSTGRES_PASSWORD="$PW" "$PG" >/dev/null
 for i in $(seq 30); do docker exec "$N-db" pg_isready -U quantumagility >/dev/null 2>&1 && break; sleep 1; done
@@ -34,8 +37,7 @@ PY
 chmod 644 "$W/proxy_fixture.py"
 docker run --rm --network "$N-back" "${ENV[@]}" "$APP" python manage.py shell -c "from django.contrib.auth import get_user_model; get_user_model().objects.create_user(username='proxy-test',password='fixture-password')" >/dev/null
 docker create --name "$N-web" --network "$N-back" "${ENV[@]}" -v "$W/proxy_fixture.py:/app/proxy_fixture.py:ro" "$APP" gunicorn proxy_fixture:application --bind 0.0.0.0:8000 >/dev/null
-docker network connect --ip $WEB_IP --alias web "$N-front" "$N-web"; docker start "$N-web" >/dev/null
-docker run -d --name "$N-proxy" --network "$N-front" --ip $PROXY_IP --network-alias qa.test -e QA_TLS_HOST=qa.test -e QA_TLS_PORT=8443 -v "$HERE/Caddyfile:/etc/caddy/Caddyfile:ro" "$CADDY" >/dev/null
+docker network connect --alias web "$N-front" "$N-web"; docker start "$N-web" >/dev/null
 for i in $(seq 30); do docker exec "$N-proxy" test -f /data/caddy/pki/authorities/local/root.crt && break; sleep 1; done
 docker cp "$N-proxy:/data/caddy/pki/authorities/local/root.crt" "$W/root.crt"; chmod 644 "$W/root.crt"
 cat > "$W/client.py" <<'PY'
