@@ -26,3 +26,5 @@ urlpatterns += [path('security/sessions/terminate-others/', terminate_other_sess
 
 from scans.cbom_views import dashboard as cbom_dashboard, download as cbom_download
 urlpatterns += [path("cbom/",cbom_dashboard,name="cbom_dashboard"),path("cbom/<int:pk>/<str:format>/",cbom_download,name="cbom_download")]
+from scans.monitor_views import dashboard as monitoring_dashboard
+urlpatterns += [path("monitoring/",monitoring_dashboard,name="monitoring_dashboard")]

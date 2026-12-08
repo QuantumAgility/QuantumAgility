@@ -1,0 +1,42 @@
+from datetime import timedelta
+from unittest.mock import patch
+from django.test import TestCase, override_settings
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+from .models import Asset, Authorization, MonitorPlan, MonitorRun, Job
+from .monitor_scheduler import tick, collect
+
+class MonitorTests(TestCase):
+    def setUp(self):
+        self.user=get_user_model().objects.create_superuser("monitor-admin","monitor@example.invalid","test")
+        asset=Asset.objects.create(name="fixture",scope="remote",enabled=True)
+        self.auth=Authorization.objects.create(asset=asset,mode="tls",approved_by=self.user,reference="test",valid_until=timezone.now()+timedelta(days=1))
+        self.plan=MonitorPlan.objects.create(authorization=self.auth,owner=self.user,enabled=True,policy={"schema":"qa-readiness-policy-1","required":["default_hybrid"],"minimum_score":0,"minimum_coverage":0})
+    @override_settings(QA_ACTIVE_SCANNER=False)
+    def test_disabled(self):
+        self.assertEqual(tick(),"scanner disabled")
+        self.assertFalse(Job.objects.exists())
+    @override_settings(QA_ACTIVE_SCANNER=True)
+    @patch("scans.monitor_scheduler.load_policy")
+    @patch("scans.monitor_scheduler.publish_remote")
+    @patch("scans.authorization.Authorization.permits",return_value=False)
+    def test_rejected(self,perm,publish,load):
+        self.assertEqual(tick(),"rejected")
+        publish.assert_not_called()
+        self.plan.refresh_from_db()
+        self.assertFalse(self.plan.enabled)
+    @override_settings(QA_ACTIVE_SCANNER=True)
+    @patch("scans.monitor_scheduler.load_policy")
+    @patch("scans.monitor_scheduler.publish_remote")
+    @patch("scans.authorization.Authorization.snapshot",return_value={})
+    @patch("scans.authorization.Authorization.permits",return_value=True)
+    def test_schedule(self,perm,snapshot,publish,load):
+        self.assertEqual(tick(),"submitted")
+        self.assertEqual(tick(),"busy")
+        publish.assert_called_once()
+        run=MonitorRun.objects.get()
+        Job.objects.filter(pk=run.job_id).update(status="failed")
+        collect()
+        run.refresh_from_db()
+        self.assertTrue(run.processed)
+        self.assertEqual(run.result["verdict"],"INCONCLUSIVE")

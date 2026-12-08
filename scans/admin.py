@@ -40,3 +40,21 @@ class MethodAdmin(RegistryReadOnly):
 @admin.register(MethodResult)
 class ResultAdmin(RegistryReadOnly):
     list_display=("scan","method","created")
+
+from .models import MonitorPlan, MonitorRun
+@admin.register(MonitorPlan)
+class MonitorPlanAdmin(admin.ModelAdmin):
+    list_display=("authorization","enabled","interval_hours","next_due","last_status")
+    readonly_fields=("last_status",)
+    exclude=("owner",)
+    def save_model(self,request,obj,form,change):
+        obj.owner=request.user
+        super().save_model(request,obj,form,change)
+    def has_add_permission(self,request): return request.user.is_superuser and request.user.is_verified()
+    def has_change_permission(self,request,obj=None): return request.user.is_superuser and request.user.is_verified()
+    def has_delete_permission(self,request,obj=None): return False
+
+@admin.register(MonitorRun)
+class MonitorRunAdmin(RegistryReadOnly):
+    list_display=("plan","job","created","processed")
+    readonly_fields=("plan","job","policy","created","processed","result")

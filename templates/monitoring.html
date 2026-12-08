@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% block breadcrumb %}Monitoring{% endblock %}
+{% block content %}
+<section class="hero"><h1>Continuous monitoring</h1><p>Stored observations and local alerts. Scheduling requires an operator-configured tick.</p><a href="/admin/scans/monitorplan/">Manage plans</a></section>
+<section class="panel"><h2>Plans</h2>{% for p in plans %}<p>#{{ p.pk }} · {{ p.enabled|yesno:"Enabled,Disabled" }} · {{ p.next_due }} · {{ p.last_status }}</p>{% empty %}<p>No plans.</p>{% endfor %}</section>
+<section class="panel"><h2>Recent runs</h2>{% for r in runs %}<p>Job #{{ r.job_id }} · {{ r.job.status }} · {{ r.result.verdict }}</p>{% for e in r.result.events %}<p>{{ e.kind }} · {{ e.verdict }}</p>{% endfor %}{% empty %}<p>No runs.</p>{% endfor %}</section>
+{% endblock %}

@@ -40,7 +40,7 @@ RUN set -eu; mkdir -p /runtime/scans; cd /src; \
           fire_drill.py key_lifecycle.py key_lifecycle_drill.py lab_pipeline.py netpolicy.py pq_signing.py \
           egress_client.py probe_ipc.py scanner.py scanner_v01.py sni.py sshkeys.py strict_json.py validation_lab.py wire_validation.py \
           wire_verify.py LICENSE quantumweb templates /runtime/; \
-    mkdir -p /runtime/quantumagility; cp quantumagility/__init__.py quantumagility/cbom.py /runtime/quantumagility/; \
+    mkdir -p /runtime/quantumagility; cp quantumagility/__init__.py quantumagility/cbom.py quantumagility/fleet_cbom.py quantumagility/readiness_policy.py quantumagility/monitoring.py /runtime/quantumagility/; \
     cp -a scans/. /runtime/scans/; \
     rm -f /runtime/scans/test_*.py /runtime/scans/tests.py /runtime/scans/testing.py; \
     find /runtime -name __pycache__ -prune -exec rm -rf {} +
