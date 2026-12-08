@@ -15,6 +15,9 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("version")
     sub.add_parser("cbom-runtime")
+    mon = sub.add_parser("monitor")
+    for arg in ("previous","current","policy"):
+        mon.add_argument(arg)
     sub.add_parser("cbom-fleet").add_argument("file")
     drift = sub.add_parser("cbom-diff")
     drift.add_argument("before")
@@ -62,6 +65,11 @@ def main(argv=None):
             from evidence_bundle import read
             from strict_json import strict_loads
             result = aggregate(strict_loads(read(a.file))) if a.command == "cbom-fleet" else compare(strict_loads(read(a.before)), strict_loads(read(a.after)))
+        elif a.command == "monitor":
+            from .monitoring import monitor
+            from evidence_bundle import read
+            from strict_json import strict_loads
+            result = monitor(*(strict_loads(read(p)) for p in (a.previous,a.current,a.policy)))
         elif a.command == "cbom-runtime":
             from .dependencies import inventory
             result = inventory()
