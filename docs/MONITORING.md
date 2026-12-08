@@ -30,3 +30,13 @@ The export omits target addresses and raw evidence. Unprocessed runs block
 cursor advancement to avoid skipping late results; orphaned jobs need operator
 recovery. The relay is external: no SMTP or arbitrary webhook network access
 is granted to the monitoring container.
+
+The optional host-side `tools/monitor_relay.py email|webhook` consumes the JSON
+batch on stdin and prints the next cursor only after successful delivery.
+Configure the destination through trusted operator environment variables:
+QA_ALERT_WEBHOOK (HTTPS only), optional QA_ALERT_TOKEN, or QA_ALERT_FROM,
+QA_ALERT_TO, QA_ALERT_SMTP_HOST, QA_ALERT_SMTP_PORT (default 465), optional
+QA_ALERT_SMTP_USER and QA_ALERT_SMTP_PASSWORD. TLS certificate verification
+is enabled; redirects are refused. Persist the cursor atomically after success,
+use a single relay per destination, and expect possible duplicate delivery
+after a crash. Never expose the relay to untrusted environment configuration.
