@@ -19,3 +19,11 @@ class FleetTests(unittest.TestCase):
     def test_mismatch(self):
         with self.assertRaises(ValueError):
             compare(report("tls"),report("ssh"))
+
+    def test_virtual_hosts(self):
+        a,b=report("tls"),report("tls")
+        a["result"]["sni"]={"sent":True,"server_name":"a.example.invalid"}
+        b["result"]["sni"]={"sent":True,"server_name":"b.example.invalid"}
+        self.assertEqual(aggregate([a,b])["endpoint_count"],2)
+        with self.assertRaises(ValueError):
+            compare(a,b)

@@ -1,5 +1,6 @@
 """Offline multi-endpoint inventory and observation drift."""
 from .cbom import inventory, risk
+from evidence_bundle import canonical
 
 def aggregate(reports):
     if not isinstance(reports,list) or not 1 <= len(reports) <= 1000:
@@ -8,7 +9,7 @@ def aggregate(reports):
     for report in reports:
         item = inventory(report)
         e = item["endpoint"]
-        key = (e["target"],e["protocol"],e["port"])
+        key = (e["target"],e["protocol"],e["port"],canonical(e["sni"]))
         if key in endpoints:
             raise ValueError("duplicate endpoint; select one snapshot explicitly")
         endpoints[key] = item
@@ -23,7 +24,7 @@ def aggregate(reports):
 
 def compare(before, after):
     a,b = inventory(before),inventory(after)
-    fields = ("target","protocol","port")
+    fields = ("target","protocol","port","sni")
     if any(a["endpoint"][k]!=b["endpoint"][k] for k in fields):
         raise ValueError("endpoint mismatch")
     old,new = ({x["id"]:x for x in c["cryptographic_assets"]} for c in (a,b))

@@ -38,7 +38,7 @@ def inventory(report):
                        "kind":kind,"algorithm":name,"observations":sorted(observations),
                        "hybrid_kex":name in HYBRID if kind == "key-exchange" else None})
     return {"schema":"qa-cbom-1","source_sha256":hashlib.sha256(canonical(report)).hexdigest(),
-            "endpoint":{"target":report["target"],"protocol":mode,"port":report.get("port"),"observed_at":report["timestamp"]},
+            "endpoint":{"target":report["target"],"protocol":mode,"port":report.get("port"),"sni":r.get("sni") if mode=="tls" else None,"observed_at":report["timestamp"]},
             "cryptographic_assets":assets,"identity":identity,
             "coverage":{"endpoint_algorithms":"observed-only","software_dependencies":"not-assessed","private_keys":"not-collected","certificate_chain":"not-assessed"},
             "scope":"Unsigned inventory derived from supplied report; source authenticity not verified"}
