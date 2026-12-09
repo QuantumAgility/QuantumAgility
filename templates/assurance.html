@@ -3,7 +3,6 @@
 {% if source == "legacy" %}<p>Legacy file-based evidence</p>{% endif %}
 {% include "result_counts.html" with counts=result.counts %}
 {% include "scenario_table.html" with cases=result.cases %}
-{% if result.signatures %}{% for alg,sig in result.signatures.items %}<p>{{ alg }} — {{ sig.verified|yesno:"Verified,Failed,Unknown" }}</p>{% endfor %}{% endif %}
-{% if result.tests %}<table><thead><tr><th>Lifecycle test</th><th>Result</th></tr></thead><tbody>{% for t in result.tests %}<tr><td>{{ t.test }}</td><td>{{ t.passed|yesno:"PASS,FAIL,Unknown" }}</td></tr>{% endfor %}</tbody></table>{% endif %}{% if result.scope %}<p>{{ result.scope }}</p>{% endif %}
+{% include "signature_results.html" %}{% if result.tests %}<table><thead><tr><th>Lifecycle test</th><th>Result</th></tr></thead><tbody>{% for t in result.tests %}<tr><td>{{ t.test }}</td><td class="{% if t.passed is True %}result-pass{% elif t.passed is False %}result-fail{% else %}result-inconclusive{% endif %}">{{ t.passed|yesno:"PASS,FAIL,Unknown" }}</td></tr>{% endfor %}</tbody></table>{% endif %}{% if result.scope %}<p>{{ result.scope }}</p>{% endif %}
 {% for note in result.limitations %}<p class="muted">{{ note }}</p>{% endfor %}
 <details><summary>Inspect evidence JSON</summary><pre>{{ data }}</pre></details>{% endif %}</section>{% endblock %}

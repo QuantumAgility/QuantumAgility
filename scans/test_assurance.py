@@ -82,6 +82,8 @@ class AssuranceTests(TestCase):
         self.assertContains(response,"ML-DSA-65")
         self.assertContains(response,"not independent signer trust")
         self.assertTrue(all(s["verified"] for s in response.context["result"]["signatures"].values()))
+        self.assertContains(self.client.get(f"/reports/{scan.pk}/"),"Signature verification")
+        self.assertContains(self.client.get(f"/reports/{scan.pk}/"),"ML-DSA-65")
         evidence["bundle"]["signatures"]["Ed25519"]="AAAA"
         scan.evidence=evidence
         scan.save()
@@ -89,6 +91,7 @@ class AssuranceTests(TestCase):
         audit.sha256=digest(audit.manifest)
         audit.save()
         self.assertContains(self.client.get("/assurance/evidence/"),"verification failed")
+        self.assertContains(self.client.get(f"/reports/{scan.pk}/"),"verification failed")
 
     def test_result_presentation(self):
         from scans.models import Scan,Job

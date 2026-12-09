@@ -1,0 +1,1 @@
+{% if result.signatures %}<div class="grid">{% for alg,sig in result.signatures.items %}<div class="metric {% if sig.verified is True %}result-pass{% elif sig.verified is False %}result-fail{% else %}result-inconclusive{% endif %}">{{ alg }}<strong>{{ sig.verified|yesno:"Verified,Failed,Unknown" }}</strong></div>{% endfor %}</div>{% endif %}

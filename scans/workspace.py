@@ -96,4 +96,15 @@ def download(request,pk):
 def report(request,pk):
     scan=get_object_or_404(Scan,pk=pk)
     import json
-    return render(request,"report.html",{"scan":scan,"raw":json.dumps(scan.evidence,indent=2),"methods":scan.methodresult_set.select_related("method")})
+    signature_result=None
+    signature_error=False
+    if scan.mode in ("signing","full"):
+        from .assurance_views import verify_lab_signatures
+        try:
+            if not scan.audit_record.verify(): raise ValueError("Evidence integrity mismatch")
+            signature_result=verify_lab_signatures(scan.evidence)
+        except Exception:
+            signature_error=True
+    from .assurance_views import lifecycle_counts
+    lifecycle_summary=lifecycle_counts(scan.evidence) if scan.mode=="keys" else None
+    return render(request,"report.html",{"lifecycle_summary":lifecycle_summary,"signature_result":signature_result,"signature_error":signature_error,"scan":scan,"raw":json.dumps(scan.evidence,indent=2),"methods":scan.methodresult_set.select_related("method")})

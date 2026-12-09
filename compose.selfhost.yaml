@@ -90,7 +90,7 @@ services:
     volumes: ["./assurance-local:/app/reports:ro"]
     # 0.18.1+ image'larında statik dosyalar build sırasında toplanır (.prebuilt) ve /app yazılamaz;
     # eski image (rollback) için collectstatic çalışma anında yapılır
-    command: ["sh","-ec","test -f /app/staticfiles/.prebuilt || python manage.py collectstatic --noinput; exec gunicorn quantumweb.wsgi:application --bind 0.0.0.0:8000 --workers 2"]
+    command: ["sh","-ec","test -f /app/staticfiles/.prebuilt || python manage.py collectstatic --noinput; exec gunicorn quantumweb.wsgi:application --bind 0.0.0.0:8000 --workers 2 --worker-class gthread --threads 4 --timeout 30 --keep-alive 2"]
     ports: ["${QA_BIND_IP:-127.0.0.1}:${QA_WEB_PORT:-18096}:8000"]
     networks: [backend,frontend]
     depends_on:
