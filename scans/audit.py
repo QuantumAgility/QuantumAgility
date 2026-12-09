@@ -16,6 +16,8 @@ class Asset(models.Model):
     authorization_note=models.TextField(blank=True)
     enabled=models.BooleanField(default=False)
     created=models.DateTimeField(auto_now_add=True)
+    def __str__(self):
+        return self.name
 
 class EvidenceRecord(models.Model):
     scan=models.OneToOneField("scans.Scan",on_delete=models.PROTECT,related_name="audit_record")
