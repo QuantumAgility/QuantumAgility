@@ -13,7 +13,7 @@ FROM ${DEBIAN_IMAGE} AS base
 # APT paket sürümleri sabittir; Debian yeni güvenlik sürümü yayınladığında eski sürüm aynalardan
 # kalkabilir ve build bilinçli olarak başarısız olur (kontrollü güncelleme gerekir)
 RUN printf "%s\n" "deb http://deb.debian.org/debian trixie-backports main" > /etc/apt/sources.list.d/qa-backports.list && apt-get update && apt-get install -y --no-install-recommends \
-      libzstd1=1.5.7+dfsg-1+deb13u1 login.defs=1:4.17.4-2+deb13u1 passwd=1:4.17.4-2+deb13u1 \
+      libc6=2.41-12+deb13u6 libc-bin=2.41-12+deb13u6 libzstd1=1.5.7+dfsg-1+deb13u1 login.defs=1:4.17.4-2+deb13u1 passwd=1:4.17.4-2+deb13u1 \
       python3=3.13.5-1 python3.13=3.13.5-2+deb13u5 libpython3.13-stdlib=3.13.5-2+deb13u5 \
       python3-venv=3.13.5-1 python3-pip-whl=25.1.1+dfsg-1 \
       openssl=3.5.10-1~deb13u1 libssl3t64=3.5.10-1~deb13u1 \
