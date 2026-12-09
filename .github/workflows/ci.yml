@@ -82,13 +82,19 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p test_signed_vex_gate.py
           python3 -m unittest discover -s tests -p test_verify_image_archive.py
+          python3 -m unittest discover -s tests -p test_signed_package_gate.py
+          python3 -m unittest discover -s tests -p test_package_filesystem.py
       - name: Image vulnerability security gate
         run: tools/ci_security_scan.sh qa-runtime:${{ github.run_id }} qa-probe:${{ github.run_id }}
       - name: Create release candidate evidence manifest
         if: success()
         run: |
+          cp security/vex/packages/openssh-debian13-amd64.json security-reports/
+          cp security/vex/packages/openssh-debian13-amd64.sigstore.json security-reports/
+          cp security/vex/review-key.pub security-reports/
           cd security-reports
-          sha256sum runtime.raw.json probe.raw.json runtime.image-id probe.image-id > SHA256SUMS
+          sha256sum *.json *.image-id *.log *.pub > SHA256SUMS
+          sha256sum --check SHA256SUMS
       - name: Upload security reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

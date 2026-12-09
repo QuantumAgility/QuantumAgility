@@ -21,6 +21,19 @@ for variant in runtime probe; do
         python3 tools/signed_vex_gate.py "$report" "$QA_SIGNED_VEX_DIR/scoped.openvex.json" "$QA_SIGNED_VEX_DIR/scoped.sigstore.json" security/vex/review-key.pub "$id" "$variant" "$reports/$variant.filtered.json"
         report="$reports/$variant.filtered.json"
     fi
+    policy="security/vex/packages/openssh-debian13-amd64"
+
+    python3 tools/signed_package_gate.py \
+        "$report" \
+        "$policy.json" \
+        "$policy.sigstore.json" \
+        security/vex/review-key.pub \
+        "$id" \
+        "$reports/$variant.package-filtered.json" \
+        | tee "$reports/$variant.package-verification.log"
+
+    report="$reports/$variant.package-filtered.json"
+
     python3 tools/security_gate.py "$report" security/high-baseline.json || status=1
 done
 exit "$status"

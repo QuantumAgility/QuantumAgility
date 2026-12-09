@@ -1,0 +1,405 @@
+{
+  "advisories": {
+    "CVE-2026-106553": {
+      "evidence_sha256": "ae238b3f01a3d1d7e37cdcb8830532123b3ba1019d1e36b78600ce6dd9911c58",
+      "fixed_version": "1:10.6p1-1",
+      "url": "https://security-tracker.debian.org/tracker/CVE-2026-106553"
+    },
+    "CVE-2026-106555": {
+      "evidence_sha256": "c200e162932ff4d889ddadb25a3ef0833ab8bb81b47f7de17f6752eb529773fc",
+      "fixed_version": "1:10.6p1-1",
+      "url": "https://security-tracker.debian.org/tracker/CVE-2026-106555"
+    },
+    "CVE-2026-106583": {
+      "evidence_sha256": "e7f2b88d1515da072e4183732a513aca9cd80f587660a689b54642a807d6a180",
+      "fixed_version": "1:10.6p1-1",
+      "url": "https://security-tracker.debian.org/tracker/CVE-2026-106583"
+    },
+    "CVE-2026-59999": {
+      "evidence_sha256": "1539a1dd58f533dedeef3583e7e66058737b986eb3ef9a4f0492c3a741663c92",
+      "fixed_version": "1:10.4p1-1",
+      "url": "https://security-tracker.debian.org/tracker/CVE-2026-59999"
+    },
+    "CVE-2026-60000": {
+      "evidence_sha256": "af4acaf06a3d31da5b876a7af485d760562b58cc3cc4852e984a9afd9cb38a22",
+      "fixed_version": "1:10.4p1-1",
+      "url": "https://security-tracker.debian.org/tracker/CVE-2026-60000"
+    },
+    "CVE-2026-60002": {
+      "evidence_sha256": "4c7e13a18628fec39c0cd177d8abce2e0bb35d334c02161c66f6f97f9aeaa368",
+      "fixed_version": "1:10.4p1-1",
+      "url": "https://security-tracker.debian.org/tracker/CVE-2026-60002"
+    }
+  },
+  "architecture": "amd64",
+  "created": "2026-12-09T14:14:23.941103+00:00",
+  "distribution": "debian-13",
+  "expires": "2027-03-09T14:14:23.941103+00:00",
+  "packages": {
+    "openssh-client": {
+      "architecture": "amd64",
+      "deb_sha256": "ba70f547edadc03d5803fbf08c5b6d4dbabb7da7373ef51d88bf70bcd303edd4",
+      "files": {
+        "/etc/ssh/ssh_config": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": false,
+          "sha256": "ffb1630a4dbb211b505261d0ce1ed6dac78da37f6ac05c4fbb0ecde170bb5217",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/bin/scp": {
+          "gid": 0,
+          "mode": 493,
+          "optional_missing": false,
+          "sha256": "352606d18b1ef35a6bc2495205d7885427e550c6d690f05030906686553bef39",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/bin/sftp": {
+          "gid": 0,
+          "mode": 493,
+          "optional_missing": false,
+          "sha256": "a6bbf0541873f09fd0008ae52c1248a3c92d21293429951f9f7d6d974f1aba93",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/bin/ssh": {
+          "gid": 0,
+          "mode": 493,
+          "optional_missing": false,
+          "sha256": "cb7f8249aaa6458cc19613c2d340c25fad459c929d261d7b0d45bbf7020e6032",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/bin/ssh-add": {
+          "gid": 0,
+          "mode": 493,
+          "optional_missing": false,
+          "sha256": "76ed896148fe59970437f25e3a3478e6fc344cdaa496d0c4369ffb416c5c0c39",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/bin/ssh-agent": {
+          "gid": 0,
+          "installed_override": {
+            "group": "_ssh",
+            "group_path": "/usr/lib/sysusers.d/openssh-client.conf",
+            "mode": 1517,
+            "rule": "z /usr/bin/ssh-agent 2755 root _ssh",
+            "rule_path": "/usr/lib/tmpfiles.d/openssh-client.conf",
+            "uid": 0
+          },
+          "mode": 493,
+          "optional_missing": false,
+          "sha256": "948f37c4e8f092b01b514c8d0152e160f97b84021269c17c31e8c545848b447b",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/bin/ssh-argv0": {
+          "gid": 0,
+          "mode": 493,
+          "optional_missing": false,
+          "sha256": "fcf4ffdfab652a0882b7b2417a25265d07a936c4268e2d3f4dec14797a9e5734",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/bin/ssh-copy-id": {
+          "gid": 0,
+          "mode": 493,
+          "optional_missing": false,
+          "sha256": "a331afd275d386fd1a699e42fa1514699cf86c744ef62df3e5240d89e1443650",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/bin/ssh-keyscan": {
+          "gid": 0,
+          "mode": 493,
+          "optional_missing": false,
+          "sha256": "fdf00d1115d62fea3bfad9bb2d664481b3327f024139873d5eb70ea4b8ab8082",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/lib/openssh/ssh-keysign": {
+          "gid": 0,
+          "mode": 2541,
+          "optional_missing": false,
+          "sha256": "4db49abd4eda142ce2615135ace46cf7860202b75701e5faa0b52b6a75ab1fd6",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/lib/systemd/user/graphical-session-pre.target.wants/ssh-agent.service": {
+          "gid": 0,
+          "mode": 511,
+          "optional_missing": false,
+          "target": "../ssh-agent.service",
+          "type": "symlink",
+          "uid": 0
+        },
+        "/usr/lib/systemd/user/ssh-agent.service": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": false,
+          "sha256": "1a6b0d395a9d8186d3fa02618bd9e5619aeb8d36005d3653e3f26741648526c5",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/lib/systemd/user/ssh-agent.socket": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": false,
+          "sha256": "d832c5044298c90a3245565708e516fa35e5e5c77cf680ad39829ccbdcf5a94b",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/lib/sysusers.d/openssh-client.conf": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": false,
+          "sha256": "dff4b155233e7f5609fc44031d87f8a9d6d546607f5b08e8132f0edffcc2956a",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/lib/tmpfiles.d/openssh-client.conf": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": false,
+          "sha256": "ac2999188ed767bc0cc19c36ce5874e407fafca7e6cba78100ff22326e42a93c",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/apport/package-hooks/openssh-client.py": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": false,
+          "sha256": "a468f4fdaf805098fce63451bc771c8f9a0c8545e7bad40bb715b27f6b39523f",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/doc/openssh-client": {
+          "gid": 0,
+          "mode": 511,
+          "optional_missing": false,
+          "target": "openssh-common",
+          "type": "symlink",
+          "uid": 0
+        },
+        "/usr/share/lintian/overrides/openssh-client": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "0e56ca3436ee6f195b8fc745e100ee8af5a5a2d125dc827d629d99d5dda6a981",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/man/man1/scp.1.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "76ac19e2768b697cfdac135320fc93f6c617af3873abda2854151fa452d70024",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/man/man1/sftp.1.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "0c2a1a6ecff000b8ff912daaa05ef7975cd7acfde686b1ff5ec25503cd8bbc8e",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/man/man1/ssh-add.1.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "111674c94d0ec079cab37ab0f8e16dfb069a3961dd8f37b96e2dc544a81778fe",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/man/man1/ssh-agent.1.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "49cdafceb05b61e95035a0415e01a97973a666a336cd8f08a174e457f1ef6de1",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/man/man1/ssh-argv0.1.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "d2863449b093ce069436b0f5c005c657f8313a7afe8f1a9347879fb731f3baaf",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/man/man1/ssh-copy-id.1.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "621a8c7fa884fcaf78d01f2ccf11946d38192c08ac3a95469087f7898eb87986",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/man/man1/ssh-keyscan.1.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "4a0e69354a8b9527b6e3bc07053385463eb5e8ce761ba051c6499e1003532733",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/man/man1/ssh.1.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "a7c2229673d2bd5cdca927a70511e54b8e7d4e6fed2c15e98988213b0594c9bf",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/man/man5/ssh_config.5.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "ad39cd34ab7c01b6c2dcdac4164d9950ab702657dcb4a7580ca1c7a245644f05",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/man/man8/ssh-keysign.8.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "be32da78cd0866b3f7e55d3cfd7149ab8f71100ec9bbf149bc80ad07133fa2f3",
+          "type": "file",
+          "uid": 0
+        }
+      },
+      "source": "openssh",
+      "source_version": "1:10.6p2-1~bpo13+1",
+      "version": "1:10.6p2-1~bpo13+1"
+    },
+    "openssh-common": {
+      "architecture": "amd64",
+      "deb_sha256": "d4ce4e43779ff91f88b1af7f49e94275b0180cbdeef384a03fb5ceadd3d0c682",
+      "files": {
+        "/usr/bin/ssh-keygen": {
+          "gid": 0,
+          "mode": 493,
+          "optional_missing": false,
+          "sha256": "c9148b9a724068f4c33a3c0bd45b79357309f22e49a37ed097f1a616d8bdd445",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/lib/openssh/ssh-pkcs11-helper": {
+          "gid": 0,
+          "mode": 493,
+          "optional_missing": false,
+          "sha256": "9fdbe14b9bbf7a3b9cae04dd7ee1f319d34558796ac0cafed637e49c22a0a4c9",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/lib/openssh/ssh-sk-helper": {
+          "gid": 0,
+          "mode": 493,
+          "optional_missing": false,
+          "sha256": "a5c64f9228754684131f457387cbc4cb59267b27b2e49aa837a4488de436878f",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/doc/openssh-common/NEWS.Debian.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "d861c953ad01b632ad9e2fd5c82212edc0adadb1ec18e2c8aeecba2674e4cb08",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/doc/openssh-common/OVERVIEW.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "b8d143d9361c1327159a0c75678919fe6c0af2434e510473f29e154f3464bd11",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/doc/openssh-common/README": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "52803726b9e51435d261b4a56e4b33f18dd0cc5b9762dbce6f8b8f1450ba50c6",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/doc/openssh-common/README.Debian.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "010c4f07d63b795d12d0ce3f91e2350e33c7683b79ca71083b03b469d0199f0a",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/doc/openssh-common/README.dns": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "e1aed1364b3c5fee3d204acd43cdc0a0bbd0a015d01843645ede1fb0ea76bc7c",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/doc/openssh-common/changelog.Debian.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "793db28d38cf4e3dfa77abec7c7fc5238b4fca1ad5cf12953baa9bae2c96c663",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/doc/openssh-common/changelog.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "d63723dafac8b5b5d7db44142ffe72391ab7d7764e451ea34eeb03726b03ea93",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/doc/openssh-common/copyright": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": false,
+          "sha256": "c86c5ea956857e59fdda7346a6ec3183d7cb249a0041ea88d70d3b4fb9a5c9e0",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/man/man1/ssh-keygen.1.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "cc316a0f551bbe4e6206fc2ebed413fdac8445e56f743d95469382e3946753c2",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/man/man8/ssh-pkcs11-helper.8.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "04ce20dfe9f3aa890f6ecd48f65049748db89604ce7e2446f6ad370fb1327640",
+          "type": "file",
+          "uid": 0
+        },
+        "/usr/share/man/man8/ssh-sk-helper.8.gz": {
+          "gid": 0,
+          "mode": 420,
+          "optional_missing": true,
+          "sha256": "22b69f69f49d2a7a3edf451fcb37f4c1dbff092b37800f1b724a0c163ab05e30",
+          "type": "file",
+          "uid": 0
+        }
+      },
+      "source": "openssh",
+      "source_version": "1:10.6p2-1~bpo13+1",
+      "version": "1:10.6p2-1~bpo13+1"
+    }
+  },
+  "project": "QuantumAgility",
+  "schema": "qa-signed-package-policy-1",
+  "status": "fixed"
+}
