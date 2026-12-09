@@ -124,7 +124,7 @@ jobs:
         with:
           name: security-reports-${{ github.run_id }}-${{ github.run_attempt }}
           path: evidence
-      - uses: sigstore/cosign-installer@d7543c93d881b35a8faa02e8e3605f69b7a1ce62 # v3.10.0
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.6
       - name: Sign and verify evidence manifest
