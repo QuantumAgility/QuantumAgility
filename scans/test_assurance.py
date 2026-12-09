@@ -89,3 +89,19 @@ class AssuranceTests(TestCase):
         audit.sha256=digest(audit.manifest)
         audit.save()
         self.assertContains(self.client.get("/assurance/evidence/"),"verification failed")
+
+    def test_result_presentation(self):
+        from scans.models import Scan,Job
+        from scans.audit import record_scan
+        scan=Scan.objects.create(mode="validation",target="isolated-lab",evidence={"counts":{"FAIL":0,"INCONCLUSIVE":0,"PASS":3},"cases":[{"case":"classical-only","repeat":i,"status":"PASS"} for i in (1,2,3)]})
+        record_scan(scan)
+        Job.objects.create(mode="validation",status="completed",scan=scan)
+        self.client.force_login(self.staff)
+        for url in ("/assurance/validation/",f"/reports/{scan.pk}/"):
+            response=self.client.get(url)
+            self.assertContains(response,"Iteration")
+            self.assertContains(response,"<td>3</td>",html=True)
+            self.assertContains(response,'class="result-pass"')
+            html=response.content.decode()
+            self.assertLess(html.index("metric result-pass"),html.index("metric result-fail"))
+            self.assertLess(html.index("metric result-fail"),html.index("metric result-inconclusive"))

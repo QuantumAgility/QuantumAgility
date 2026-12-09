@@ -1,0 +1,1 @@
+{% if counts %}<div class="grid"><div class="metric result-pass">PASS<strong>{{ counts.PASS|default_if_none:"—" }}</strong></div><div class="metric result-fail">FAIL<strong>{{ counts.FAIL|default_if_none:"—" }}</strong></div><div class="metric result-inconclusive">INCONCLUSIVE<strong>{{ counts.INCONCLUSIVE|default_if_none:"—" }}</strong></div></div>{% endif %}
