@@ -1,6 +1,6 @@
 # QuantumAgility
 
-**v1.0.0 release candidate — publication validation pending.**
+**v1.0.0 — release validation completed.**
 
 QuantumAgility is a self-hosted toolkit for TLS and SSH cryptographic observations, post-quantum readiness analysis, cryptographic inventory, evidence verification and authorized monitoring.
 
