@@ -82,6 +82,12 @@ docker compose --env-file .env.selfhost -f compose.selfhost.yaml -p quantumagili
 
 Open http://localhost:18096/admin/ on the Docker host. Create an enabled lab Asset and a time-limited drill Authorization before launching a Fire Drill. The default deployment supports lab jobs only. Managed remote TLS/SSH scanning requires explicit host-operator opt-in (see below). Database and Redis use separate named volumes. Existing host reports are not migrated automatically. Initial builds need internet access. Web has a frontend network; complete egress isolation is not verified. Do not expose this preview publicly without TLS and a security review.
 
+## User documentation
+
+- [User Guide](docs/user-guide.md): Assets, Authorizations, TLS, SSH, CBOM and Monitoring.
+- [Remote Scanner Setup](docs/remote-scanner-setup.md): host operator setup and target approvals.
+- [Troubleshooting](docs/troubleshooting.md): common errors and safe diagnostics.
+
 ## Enabling Remote TLS and SSH Scanning
 
 Remote scanning is **disabled by default**. The Dashboard and Authorization form

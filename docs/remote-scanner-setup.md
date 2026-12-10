@@ -82,6 +82,31 @@ root helper's approve command with --ip, --port, --days, --reference and
 to revoke them. Private targets also require the applicable private-network
 policies and application approval. See the network enforcement guide.
 
+For example, after confirming the endpoint owner's permission, set TARGET_IP
+to the actual approved IPv4 address and TARGET_PORT to its actual TCP port.
+The following commands require host root access (not Django admin access):
+
+```sh
+# Replace the placeholder values before running.
+TARGET_IP='REPLACE_WITH_APPROVED_IPV4'
+TARGET_PORT=443
+sudo python3 -I /usr/local/lib/quantumagility-egress/qa_egress_helper.py approve \
+  --ip "$TARGET_IP" --port "$TARGET_PORT" --days 1 \
+  --reference 'APPROVED-TICKET' --approver 'AUTHORIZED-OPERATOR'
+sudo python3 -I /usr/local/lib/quantumagility-egress/qa_egress_helper.py list
+```
+
+For SSH, use its actual port (commonly 22). Replace the ticket and approver
+with real approval details. Keep the returned approval ID for revocation:
+
+```sh
+sudo python3 -I /usr/local/lib/quantumagility-egress/qa_egress_helper.py revoke \
+  --id 'REPLACE_WITH_APPROVAL_ID'
+```
+
+See the [User Guide](user-guide.md) for exact Asset fields, SSH public host key
+instructions and CBOM exports.
+
 In Overview, select Authorized TLS or Authorized SSH and the matching
 authorization, then Start test. Enabling the feature alone grants no target
 access. Kernel grants are short-lived and released after the job.
@@ -115,3 +140,6 @@ Check the effective configuration and recreate the web service with the overlay.
 Visible options do not prove that the worker, helper or kernel layers are ready.
 A denied target, expired approval or missing enforcement is a reason to stop
 and correct configuration, not to disable safeguards.
+
+
+See [Troubleshooting](troubleshooting.md) for specific errors and diagnostics.
