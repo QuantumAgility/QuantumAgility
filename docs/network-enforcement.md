@@ -201,7 +201,7 @@ pools — a future project could get them), the LXD and ZeroTier ranges (in use)
 Pinning backend/frontend recreates those networks at the next deployment; that
 recreation is **not approved yet**.
 
-## 7. Deployment wiring (development tree only)
+## 7. Deployment wiring
 
 `compose.selfhost.yaml` (profile `remote-scanner`; default `up -d` starts none of
 it): scanner-worker uid `65531` + group `65532`, read-only rootfs, backend only,
@@ -212,6 +212,8 @@ limits on all three; bind mounts with `create_host_path: false` (a missing polic
 file stops the start instead of becoming a directory). Host side:
 `deploy/egress/install.sh` (installs, enables nothing), `deploy/systemd/*`,
 `deploy/egress-policy.example.json`.
+
+For operator setup and normal disable instructions, see [Remote Scanner Setup](remote-scanner-setup.md).
 
 ## 8. Rollback
 
