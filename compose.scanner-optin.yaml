@@ -1,0 +1,26 @@
+# Explicit operator opt-in; never loaded by the default deployment.
+# The root helper and Probe kernel gate remain mandatory for every remote job.
+services:
+  web:
+    environment:
+      QA_ACTIVE_SCANNER: "${QA_SCANNER_OPT_IN:-0}"
+      QA_NETWORK_POLICY: /etc/qa/network-policy.json
+    volumes:
+      - type: bind
+        source: ./deploy/network-policy.json
+        target: /etc/qa/network-policy.json
+        read_only: true
+        bind: {create_host_path: false}
+  monitor:
+    environment:
+      QA_ACTIVE_SCANNER: "${QA_SCANNER_OPT_IN:-0}"
+      QA_NETWORK_POLICY: /etc/qa/network-policy.json
+    volumes:
+      - type: bind
+        source: ./deploy/network-policy.json
+        target: /etc/qa/network-policy.json
+        read_only: true
+        bind: {create_host_path: false}
+  scanner:
+    environment:
+      QA_ACTIVE_SCANNER: "${QA_SCANNER_OPT_IN:-0}"

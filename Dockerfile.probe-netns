@@ -2,7 +2,7 @@
 # Yalnızca nftables içerir; Python, uygulama kodu veya secret yoktur. Compose'da cap_drop ALL +
 # cap_add NET_ADMIN, read-only root ile çalışır. Probe bu namespace'e capability'siz katılır.
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-RUN apt-get update && apt-get install -y --no-install-recommends nftables=1.1.3-1 libnftables1=1.1.3-1 \
+RUN apt-get update && apt-get install -y --no-install-recommends login.defs=1:4.17.4-2+deb13u1 passwd=1:4.17.4-2+deb13u1 libc6=2.41-12+deb13u6 libc-bin=2.41-12+deb13u6 libzstd1=1.5.7+dfsg-1+deb13u1 libssl3t64=3.5.10-1~deb13u1 openssl-provider-legacy=3.5.10-1~deb13u1 nftables=1.1.3-1 libnftables1=1.1.3-1 \
       libnftnl11=1.2.9-1 libmnl0=1.0.5-3 libjansson4=2.14-2+b3 libxtables12=1.8.11-2 libedit2=3.1-20250104-1 \
       libgmp10=2:6.3.0+dfsg-3 && rm -rf /var/lib/apt/lists/*
 COPY deploy/probe-netns/qa_netns.nft /etc/qa-netns/qa_netns.nft
