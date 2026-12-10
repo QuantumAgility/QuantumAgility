@@ -364,7 +364,13 @@ def main():
     ):
         parser.add_argument(name)
 
+    parser.add_argument("--docker-id")
+    parser.add_argument("--archive")
     args = parser.parse_args()
+    docker_id = args.docker_id or args.image
+    if docker_id != args.image:
+        from verify_image_archive import verify
+        require(args.archive is not None and verify(args.archive, docker_id) == args.image, "Archive identity mismatch")
 
     require(
         re.fullmatch(r"sha256:[0-9a-f]{64}", args.image),
@@ -372,7 +378,7 @@ def main():
     )
 
     images = json.loads(subprocess.check_output(
-        ["docker", "image", "inspect", args.image],
+        ["docker", "image", "inspect", docker_id],
         text=True
     ))
 
@@ -381,7 +387,7 @@ def main():
     metadata = images[0]
 
     require(
-        metadata["Id"] == args.image
+        metadata["Id"] == docker_id
         and metadata["Os"] == "linux"
         and metadata["Architecture"] == "amd64",
         "Image platform mismatch"
@@ -415,7 +421,7 @@ def main():
                 "--cap-drop", "ALL",
                 "--security-opt", "no-new-privileges",
                 "--entrypoint", "/bin/false",
-                args.image
+                docker_id
             ],
             text=True
         ).strip()
@@ -430,7 +436,7 @@ def main():
                 text=True
             ).strip()
 
-            require(actual == args.image, "Container image mismatch")
+            require(actual == docker_id, "Container image mismatch")
 
             subprocess.run(
                 [

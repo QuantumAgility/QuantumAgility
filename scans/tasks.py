@@ -1,4 +1,4 @@
-import logging, subprocess, sys, time
+import logging, subprocess, sys, time, secrets
 from boundedproc import minimal_env, run_bounded
 from strict_json import strict_loads
 from celery import shared_task
@@ -87,7 +87,10 @@ def _execute_owned(job_id, token, lost, deadline):
                 host_key=canonical_host_key(target['ssh_host_key'])
                 if host_key.openssh!=target['ssh_host_key'] or host_key.fingerprint!=target['ssh_host_key_sha256']:
                     raise PermissionError('Host key snapshot is not canonical')
-            request={"job_id":job_id,"mode":job.mode,"ip":target["ip"],"port":target["port"],
+            # Independent 63-bit CSPRNG identity; journals remain fail-closed across DB restores.
+            operation_id = secrets.randbelow(MAX_JOB_ID) + 1
+            logger.info("remote job %s operation %s", job_id, operation_id)
+            request={"job_id":operation_id,"mode":job.mode,"ip":target["ip"],"port":target["port"],
                      "server_name":target["server_name"],"ssh_host_key":target["ssh_host_key"],
                      "ssh_host_key_sha256":target["ssh_host_key_sha256"],"policy_sha256":policy.sha256,
                      "allow_private":decision.category=="private"}
@@ -98,7 +101,7 @@ def _execute_owned(job_id, token, lost, deadline):
             grant_timeout = remaining(ACK_WAIT_SECONDS)
             uncertain_remote = True
             try:
-                nonce,expires_at=request_grant(job_id,target["ip"],target["port"],timeout=grant_timeout)
+                nonce,expires_at=request_grant(operation_id,target["ip"],target["port"],timeout=grant_timeout)
             except EgressDenied as exc:
                 if exc.code == "not_approved":
                     uncertain_remote = False
@@ -109,7 +112,16 @@ def _execute_owned(job_id, token, lost, deadline):
                     raise JobStateConflict("job ownership lost")
                 report=request_probe(request,policy=policy,address_class=decision.category,timeout=remaining(min(WORKER_TIMEOUT_SECONDS,expires_at-time.time())),cancel=lost.is_set)
             finally:
-                release_grant(job_id,target["ip"],target["port"],nonce,timeout=max(0.1,min(ACK_WAIT_SECONDS,deadline-time.monotonic())))
+                release_grant(operation_id,target["ip"],target["port"],nonce,timeout=max(0.1,min(ACK_WAIT_SECONDS,deadline-time.monotonic())))
+            # Worker-observed root-helper acknowledgements, not a probe attestation.
+            report = {**report, "kernel_egress": {
+                "schema": "qa-kernel-egress-observation-1",
+                "operation_id": operation_id,
+                "ip": target["ip"], "port": target["port"],
+                "grant": "acknowledged", "release": "acknowledged",
+                "grant_expires_at": expires_at,
+                "scope": "root-helper acknowledgements; not continuous kernel attestation",
+            }}
             uncertain_remote = False
         elif settings.QA_SCANNER_WORKER:
             raise PermissionError('Scanner worker accepts remote jobs only')

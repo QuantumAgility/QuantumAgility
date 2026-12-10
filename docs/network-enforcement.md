@@ -1,11 +1,6 @@
 # Kernel network enforcement (v0.18.2, commit 2)
 
-Status: **implemented in the development tree, not applied anywhere.** No
-production firewall, Docker daemon or container was changed. Kernel behaviour is
-validated only in the disposable VM (section 9); until those tests pass, evidence
-keeps `kernel_enforcement: not_verified` and remote scanning stays off
-(`QA_ACTIVE_SCANNER: "0"` hard-coded, components only in the `remote-scanner`
-profile). Real deployment addresses are never stored in this repository.
+Status: implemented and exercised in an isolated VM. Remote scanning is disabled by default and requires explicit operator opt-in. The probe policy record retains `kernel_enforcement: not_verified` because it is not an attestation. Stored managed evidence separately records matching root-helper grant and release acknowledgements in `kernel_egress`; this does not claim continuous enforcement or certify a deployment. Real deployment addresses are never stored in this repository.
 
 ## 1. Threat model
 

@@ -82,7 +82,7 @@ def kernel_gate(now=None, marker=NETNS_MARKER, status=EGRESS_STATUS, owner=0):
             or ready.get("netns") != own):
         raise RequestRejected("kernel_gate")
     checked = state.get("checked_at") if isinstance(state, dict) else None
-    if (state.get("schema") != "qa-egress-status-1" or state.get("host_table") is not True
+    if (not isinstance(state, dict) or state.get("schema") != "qa-egress-status-1" or state.get("host_table") is not True
             or state.get("netns_table") is not True or type(checked) is not int or not 0 <= now - checked <= STATUS_MAX_AGE):
         raise RequestRejected("kernel_gate")
 
@@ -130,7 +130,7 @@ def execute(request, policy, deadline=None, cancel=None):
         else:
             result = tls_scan(ip, port, server_name=request["server_name"], deadline=deadline,cancel=cancel)
     return {"version": VERSION, "timestamp": datetime.now(timezone.utc).isoformat(),
-            "mode": request["mode"], "target": ip, "execution_context": "managed",
+            "mode": request["mode"], "target": ip, "port": port, "execution_context": "managed",
             "network_policy": {**policy_record(policy), "address_class": decision.category,
                                "private_approved": request["allow_private"]}, "result": result}
 

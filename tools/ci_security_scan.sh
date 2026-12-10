@@ -12,13 +12,14 @@ status=0
 for variant in runtime probe; do
     image=$1; shift
     id=$(docker image inspect --format '{{.Id}}' "$image")
-    docker save "$image" -o "$out/image.tar"
+    docker save "$id" -o "$out/image.tar"
     python3 tools/verify_image_archive.py "$out/image.tar" "$id" > "$reports/$variant.image-id"
+    config_id=$(cat "$reports/$variant.image-id")
     docker run --rm --user "$(id -u):$(id -g)" --network none -v "$out:/data:ro" -v "$out/cache:/cache" "$trivy" image --cache-dir /cache --skip-db-update --skip-java-db-update --offline-scan --scanners vuln --format json --input /data/image.tar > "$reports/$variant.raw.json"
-    python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(r["Metadata"]["ImageID"] != sys.argv[2])' "$reports/$variant.raw.json" "$id"
+    python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(r["Metadata"]["ImageID"] != sys.argv[2])' "$reports/$variant.raw.json" "$config_id"
     report="$reports/$variant.raw.json"
     if [[ -n "${QA_SIGNED_VEX_DIR:-}" ]]; then
-        python3 tools/signed_vex_gate.py "$report" "$QA_SIGNED_VEX_DIR/scoped.openvex.json" "$QA_SIGNED_VEX_DIR/scoped.sigstore.json" security/vex/review-key.pub "$id" "$variant" "$reports/$variant.filtered.json"
+        python3 tools/signed_vex_gate.py "$report" "$QA_SIGNED_VEX_DIR/scoped.openvex.json" "$QA_SIGNED_VEX_DIR/scoped.sigstore.json" security/vex/review-key.pub "$config_id" "$variant" "$reports/$variant.filtered.json"
         report="$reports/$variant.filtered.json"
     fi
     policy="security/vex/packages/openssh-debian13-amd64"
@@ -28,8 +29,8 @@ for variant in runtime probe; do
         "$policy.json" \
         "$policy.sigstore.json" \
         security/vex/review-key.pub \
-        "$id" \
-        "$reports/$variant.package-filtered.json" \
+        "$config_id" \
+        "$reports/$variant.package-filtered.json" --docker-id "$id" --archive "$out/image.tar" \
         | tee "$reports/$variant.package-verification.log"
 
     report="$reports/$variant.package-filtered.json"

@@ -886,6 +886,12 @@ class KernelGateTests(unittest.TestCase):
         os.unlink(self.marker)
         self.assertRejected()                                     # işaret yok
 
+    def test_non_object_status(self):
+        for value in (None, [], 1, "invalid", True):
+            self.put(self.status, value)
+            with self.subTest(value=value):
+                self.assertRejected()
+
     def test_mode_values(self):
         with patch.dict(os.environ, {"QA_PROBE_KERNEL_GATE": "off"}):
             self.assertRejected()                                 # bilinmeyen değer: reddet
