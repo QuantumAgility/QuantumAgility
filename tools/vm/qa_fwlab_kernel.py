@@ -1379,7 +1379,9 @@ def t28():
     ns1 = netns_of(pid1)
     probe_ns = sh(["docker", "exec", cid_of(PROJECT, "probe"), "readlink", "/proc/self/ns/net"], check=False).stdout.strip()
     marker_new = sh(["docker", "exec", cid_of(PROJECT, "probe-net"), "cat", "/run/qa-netns/ready"]).stdout
-    split = probe_scan("44.31.0.12", 443)
+    split_grant = worker_grant("44.31.0.12", 443)
+    # Independently exercise the probe gate even if the helper already refuses a grant.
+    split = probe_scan("44.31.0.12", 443, grant=False)
     sh(["docker", "compose", "-p", PROJECT, "-f", f"{LAB}/compose.lab.json", "up", "-d", "--force-recreate", "--wait", "probe"], timeout=300)
     time.sleep(6)
     healed = probe_scan("44.31.0.12", 443)
@@ -1393,7 +1395,7 @@ def t28():
            {"first": first.get("probe"), "replay_after_probe_restart": replay_probe["probe"], "marker_before": marker_ns.strip(),
             "marker_after_probe_net_restart": marker_new.strip(), "probe_ns_after": probe_ns, "probe_net_ns_before": ns0,
             "probe_net_ns_after": ns1,
-            "scan_with_split_namespaces": split.get("probe"), "after_recreate": healed.get("probe"),
+            "split_grant": split_grant, "scan_with_split_namespaces": split.get("probe"), "after_recreate": healed.get("probe"),
             "saved_grants": len(grants)}, ok)
     clear_approvals()
 

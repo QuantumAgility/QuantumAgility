@@ -123,7 +123,7 @@ def ssh_scan(target,port,known_hosts=None,deadline=None,cancel=None):
     status=host_key_status(out)
     complete="SSH2_MSG_NEWKEYS received" in out and status=="verified"
     authenticated="Authenticated to" in out
-    return {"negotiated_kex":alg,"host_key_algorithm":match(r"debug1: kex: host key algorithm: (\S+)",out),"server_offered_kex":offered.split(",") if offered else [],"status":("hybrid_verified" if complete else "hybrid_selected") if alg in HYBRID_SSH else "classical_selected" if alg else "unknown","host_key_status":status,"host_key_verified":complete,"user_authenticated":authenticated,"evidence":r}
+    return {"negotiated_kex":alg,"host_key_algorithm":match(r"debug1: kex: host key algorithm: (\S+)",out),"server_offered_kex":[x.strip() for x in offered.split(",") if x.strip()] if offered else [],"status":("hybrid_verified" if complete else "hybrid_selected") if alg in HYBRID_SSH else "classical_selected" if alg else "unknown","host_key_status":status,"host_key_verified":complete,"user_authenticated":authenticated,"evidence":r}
 
 def validate_target(value):
     """Hedef bir IP adresi veya SNI kurallarına uyan bir hostname olmalıdır."""
@@ -179,6 +179,6 @@ def main():
         except (NetworkPolicyError,TargetDenied) as exc:
             p.error(f"target denied by network policy: {exc}")
     result=host() if a.mode=="host" else tls_scan(a.target,port,a.openssl,a.server_name) if a.mode=="tls" else ssh_scan(a.target,port,a.known_hosts)
-    print(json.dumps({"version":VERSION,"timestamp":datetime.now(timezone.utc).isoformat(),"mode":a.mode,"target":a.target,**context,"result":result},indent=2))
+    print(json.dumps({"version":VERSION,"timestamp":datetime.now(timezone.utc).isoformat(),"mode":a.mode,"target":a.target,**({"port":port} if a.mode!="host" else {}),**context,"result":result},indent=2))
 
 if __name__=="__main__": main()

@@ -236,7 +236,7 @@ def validate_response(request, response, *, policy, address_class):
     _require(set(response) == {"job_id", "context", "report"}, "response keys")
     _require(canonical(response["context"]) == canonical(context_of(request)), "context mismatch")
     report = response["report"]
-    _require(isinstance(report, dict) and set(report) == {"version", "timestamp", "mode", "target", "execution_context", "network_policy", "result"}, "report keys")
+    _require(isinstance(report, dict) and set(report) == {"version", "timestamp", "mode", "target", "port", "execution_context", "network_policy", "result"}, "report keys")
     _require(report["version"] == REPORT_VERSION, "report version")
     _require(type(report["timestamp"]) is str, "report timestamp")
     try:
@@ -245,6 +245,7 @@ def validate_response(request, response, *, policy, address_class):
         raise ProbeResponseError("report timestamp format") from None
     _require(stamp.tzinfo is not None and stamp.utcoffset().total_seconds() == 0, "report timestamp timezone")
     _require(report["mode"] == request["mode"] and report["target"] == request["ip"] and report["execution_context"] == "managed", "report context")
+    _require(type(report["port"]) is int and report["port"] == request["port"], "report port mismatch")
     np = report["network_policy"]
     _require(isinstance(np, dict) and set(np) == {"schema", "sha256", "source", "enforcement", "kernel_enforcement", "address_class", "private_approved"}, "network_policy keys")
     _require(np["schema"] == policy.schema and np["sha256"] == policy.sha256 == request["policy_sha256"], "network_policy digest")

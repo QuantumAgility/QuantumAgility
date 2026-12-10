@@ -200,16 +200,20 @@ def run():
     after = {"host": k.elements(k.HOST_TABLE), "netns": k.elements(k.NETNS_TABLE, pid)}
     acks = sorted(os.listdir("/var/lib/quantumagility/egress/acks"))
     job = launch.get("job")
+    import re
+    logs = sh(["docker", "logs", f"{PREFIX}-scanner"], check=False)
+    matches = re.findall(rf"remote job {job} operation (\d+)", logs.stdout + logs.stderr)
+    operation = int(matches[-1]) if matches else None
     ack_docs = {}
     for kind in ("grant", "release"):
         try:
-            with open(f"/var/lib/quantumagility/egress/acks/{job}-{kind}.json") as f:
+            with open(f"/var/lib/quantumagility/egress/acks/{operation}-{kind}.json") as f:
                 d = json.load(f)
                 ack_docs[kind] = {"status": d["status"], "code": d["code"], "ip": d["ip"], "port": d["port"]}
         except OSError:
             ack_docs[kind] = None
     with open("/var/lib/qa-egress/jobs.journal") as f:
-        in_journal = str(job) in f.read().split()
+        in_journal = str(operation) in f.read().split()
     scan = res.get("scan") or {}
     ok = (ready and seed["approved-tls"]["permits"][0] and res.get("status") == "completed" and scan.get("target") == "44.31.0.12:443"
           and scan.get("baseline") is True and seen["host"] == ["44.31.0.12:443"] and seen["netns"] == ["44.31.0.12:443"]

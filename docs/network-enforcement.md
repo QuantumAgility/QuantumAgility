@@ -1,11 +1,6 @@
 # Kernel network enforcement (v0.18.2, commit 2)
 
-Status: **implemented in the development tree, not applied anywhere.** No
-production firewall, Docker daemon or container was changed. Kernel behaviour is
-validated only in the disposable VM (section 9); until those tests pass, evidence
-keeps `kernel_enforcement: not_verified` and remote scanning stays off
-(`QA_ACTIVE_SCANNER: "0"` hard-coded, components only in the `remote-scanner`
-profile). Real deployment addresses are never stored in this repository.
+Status: implemented and exercised in an isolated VM. Remote scanning is disabled by default and requires explicit operator opt-in. The probe policy record retains `kernel_enforcement: not_verified` because it is not an attestation. Stored managed evidence separately records matching root-helper grant and release acknowledgements in `kernel_egress`; this does not claim continuous enforcement or certify a deployment. Real deployment addresses are never stored in this repository.
 
 ## 1. Threat model
 
@@ -206,7 +201,7 @@ pools — a future project could get them), the LXD and ZeroTier ranges (in use)
 Pinning backend/frontend recreates those networks at the next deployment; that
 recreation is **not approved yet**.
 
-## 7. Deployment wiring (development tree only)
+## 7. Deployment wiring
 
 `compose.selfhost.yaml` (profile `remote-scanner`; default `up -d` starts none of
 it): scanner-worker uid `65531` + group `65532`, read-only rootfs, backend only,
@@ -217,6 +212,8 @@ limits on all three; bind mounts with `create_host_path: false` (a missing polic
 file stops the start instead of becoming a directory). Host side:
 `deploy/egress/install.sh` (installs, enables nothing), `deploy/systemd/*`,
 `deploy/egress-policy.example.json`.
+
+For operator setup and normal disable instructions, see [Remote Scanner Setup](remote-scanner-setup.md).
 
 ## 8. Rollback
 

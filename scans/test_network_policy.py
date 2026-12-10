@@ -327,6 +327,11 @@ class NetworkAuthorizationRefinementTests(PolicyFixtures):
         self.assertEqual((recorded['enforcement'],recorded['kernel_enforcement']),('application','not_verified'))
         args=run.call_args.args[0]
         self.assertEqual(args['policy_sha256'],expected)
+        observed=job.scan.evidence["kernel_egress"]
+        self.assertEqual(observed["operation_id"],args["job_id"])
+        self.assertEqual((observed["ip"],observed["port"]),(GLOBAL_IP,443))
+        self.assertEqual((observed["grant"],observed["release"]),("acknowledged","acknowledged"))
+
         self.assertEqual(job.authorization_snapshot['network_policy']['sha256'],expected)
 
     def test_policy_change_between_queue_and_execution_fails_closed(self):
@@ -371,7 +376,9 @@ class EgressGrantTests(PolicyFixtures):
             execute_job(job.pk)
         job.refresh_from_db()
         self.assertEqual(job.status,'orphaned')
-        self.grant_mock.assert_called_once_with(job.pk,GLOBAL_IP,443,timeout=15)
+        operation_id=run.call_args.args[0]["job_id"]
+        self.assertTrue(1 <= operation_id <= 2**63-1)
+        self.grant_mock.assert_called_once_with(operation_id,GLOBAL_IP,443,timeout=15)
         self.release_mock.assert_called_once()
-        self.assertEqual(self.release_mock.call_args.args,(job.pk,GLOBAL_IP,443,'n'*32))
+        self.assertEqual(self.release_mock.call_args.args,(operation_id,GLOBAL_IP,443,'n'*32))
         run.assert_called_once()

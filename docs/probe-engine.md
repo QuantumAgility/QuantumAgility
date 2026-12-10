@@ -52,8 +52,8 @@ Response is either
 
 * `{"job_id", "context", "report"}` — `context` echoes the request binding
   (job id, mode, ip, port, SNI, SSH fingerprint, policy digest, private flag);
-  `report` is the **unchanged scanner evidence format** (`version`, `timestamp`,
-  `mode`, `target`, `execution_context`, `network_policy`, `result`), or
+  `report` is the scanner evidence format (`version`, `timestamp`,
+  `mode`, `target`, `port`, `execution_context`, `network_policy`, `result`), or
 * `{"job_id", "error"}` with a fixed code (`invalid_frame`, `invalid_request`,
   `policy_unavailable`, `policy_mismatch`, `target_denied`, `replayed_job`,
   `replay_capacity`, `replay_journal_error`, `probe_internal`). No free text or
@@ -126,3 +126,7 @@ compromised probe can still fabricate a well-formed report. Evidence keeps
   post-restart replay, socket symlink/mode/replacement, credentials and packages
   in the probe image, network attachment, and the production compose effective
   configuration.
+
+## Worker kernel observations
+
+Successful managed jobs additionally record `kernel_egress` in stored evidence, only after matching root-helper grant and release acknowledgements. This records the operation ID, exact endpoint and grant expiry; it is not continuous kernel attestation. The probe policy record remains `not_verified`. Operation IDs are independent random 63-bit values, not database primary keys. Both replay journals remain fail-closed; a random collision is rejected, never retried automatically.

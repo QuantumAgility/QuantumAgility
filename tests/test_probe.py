@@ -87,6 +87,13 @@ class RequestValidationTests(Fixtures):
             with self.subTest(value=value), patch.dict(os.environ, {"QA_PROBE_BUDGET_SECONDS": value}):
                 self.assertEqual(probe_service.probe_budget(), expected)
 
+    def test_ssh_offered_kex_crlf(self):
+        out = SSH_OUTPUT + "peer server KEXINIT proposal\r\ndebug2: KEX algorithms: curve25519-sha256, sntrup761x25519-sha512@openssh.com\r\n"
+        with patch("scanner.run", return_value=command(out)):
+            report = execute(self.ssh_request, self.policy)
+        self.assertEqual(report["port"], 22)
+        self.assertEqual(report["result"]["server_offered_kex"], ["curve25519-sha256", "sntrup761x25519-sha512@openssh.com"])
+
     def test_constants_match_scanner(self):
         self.assertEqual(probe_ipc.TLS_GROUPS, scanner.GROUPS)
         self.assertEqual(probe_ipc.REPORT_VERSION, scanner.VERSION)
@@ -101,12 +108,12 @@ class ResponseValidationTests(Fixtures):
         for request in (self.request, self.ssh_request):
             with self.subTest(mode=request["mode"]):
                 report = self.check(request, self.response(request))
-                self.assertEqual(set(report), {"version", "timestamp", "mode", "target", "execution_context", "network_policy", "result"})
+                self.assertEqual(set(report), {"version", "timestamp", "mode", "target", "port", "execution_context", "network_policy", "result"})
 
     def test_report_shape_matches_standalone_scanner_evidence(self):
         # Evidence biçimi korunur: probe report'u scanner.py CLI çıktısıyla aynı üst seviye anahtarlara sahiptir
         report = self.report(self.request)
-        self.assertEqual(list(report), ["version", "timestamp", "mode", "target", "execution_context", "network_policy", "result"])
+        self.assertEqual(list(report), ["version", "timestamp", "mode", "target", "port", "execution_context", "network_policy", "result"])
 
     def mutations(self):
         def m(path, value=None, delete=False):
@@ -126,6 +133,7 @@ class ResponseValidationTests(Fixtures):
             "context allow_private int": m(["context", "allow_private"], 0), "context extra": m(["context", "extra"], 1),
             "extra top-level key": m(["extra"], 1), "missing report": m(["report"], delete=True),
             "report version": m(["report", "version"], "0.3.0"), "report mode": m(["report", "mode"], "ssh"),
+            "report port": m(["report", "port"], 444), "report port bool": m(["report", "port"], True), "report port missing": m(["report", "port"], delete=True),
             "report target": m(["report", "target"], "9.9.9.10"), "naive timestamp": m(["report", "timestamp"], "2026-01-01T00:00:00"),
             "bad timestamp": m(["report", "timestamp"], "yesterday"), "standalone": m(["report", "execution_context"], "standalone"),
             "policy digest": m(["report", "network_policy", "sha256"], "b" * 64),

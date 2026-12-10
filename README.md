@@ -80,7 +80,25 @@ Create an administrator with:
 docker compose --env-file .env.selfhost -f compose.selfhost.yaml -p quantumagility-selfhost exec web python manage.py createsuperuser
 ```
 
-Open http://localhost:18096/admin/ on the Docker host. Create an enabled lab Asset and a time-limited drill Authorization before launching a Fire Drill. This preview supports lab jobs only; host TLS/SSH scanning remains in the legacy deployment. Database and Redis use separate named volumes. Existing host reports are not migrated automatically. Initial builds need internet access. Web has a frontend network; complete egress isolation is not verified. Do not expose this preview publicly without TLS and a security review.
+Open http://localhost:18096/admin/ on the Docker host. Create an enabled lab Asset and a time-limited drill Authorization before launching a Fire Drill. The default deployment supports lab jobs only. Managed remote TLS/SSH scanning requires explicit host-operator opt-in (see below). Database and Redis use separate named volumes. Existing host reports are not migrated automatically. Initial builds need internet access. Web has a frontend network; complete egress isolation is not verified. Do not expose this preview publicly without TLS and a security review.
+
+## User documentation
+
+- [User Guide](docs/user-guide.md): Assets, Authorizations, TLS, SSH, CBOM and Monitoring.
+- [Remote Scanner Setup](docs/remote-scanner-setup.md): host operator setup and target approvals.
+- [Troubleshooting](docs/troubleshooting.md): common errors and safe diagnostics.
+
+## Enabling Remote TLS and SSH Scanning
+
+Remote scanning is **disabled by default**. The Dashboard and Authorization form
+hide TLS and SSH modes until a host operator explicitly enables the scanner.
+Django administrator privileges alone cannot enable network access.
+
+On a supported Linux Docker host, follow the
+[Remote Scanner Setup Guide](docs/remote-scanner-setup.md) to configure both
+network policies, install the root helper, enable the optional Compose overlay,
+and approve individual authorized targets. Do not bypass the kernel controls.
+Only assess systems you own or have explicit permission to test.
 
 ## Validation & Assurance Lab (0.10.0)
 
