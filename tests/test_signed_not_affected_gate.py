@@ -96,6 +96,17 @@ class NotAffectedTests(unittest.TestCase):
         self.doc["statements"].append(copy.deepcopy(self.s))
         self.reject()
 
+    def test_duplicate_other_variant(self):
+        self.s["products"][0]["variants"] = ["probe"]
+        self.doc["statements"].append(copy.deepcopy(self.s))
+        self.reject()
+
+    def test_other_variant_not_filtered(self):
+        self.s["products"][0]["variants"] = ["probe"]
+        report, audit = self.apply()
+        self.assertEqual(len(report["Results"][0]["Vulnerabilities"]), 2)
+        self.assertEqual(audit, [])
+
     def test_unknown_field(self):
         self.s["extra"] = True
         self.reject()
