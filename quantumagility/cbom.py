@@ -1,5 +1,6 @@
 """Evidence-linked endpoint crypto inventory, not a complete dependency SBOM."""
 import hashlib
+import json
 from evidence_bundle import canonical
 from assessment import assess, HYBRID
 
@@ -54,27 +55,122 @@ def risk(asset):
             return "classical-public-key"
     return "unclassified"
 
+def _bom_ref(kind: str, name: str) -> str:
+    """Stable, human-readable bom-ref suitable for reconciliation."""
+    safe = "".join(c if c.isalnum() or c in "-_." else "-" for c in name.lower())
+    return f"crypto/{kind}/{safe}"
+
+def _observation_evidence(report: dict, asset: dict) -> dict:
+    """Explicit observation evidence for downstream reconciliation."""
+    mode = report["mode"]
+    result = report["result"]
+    return {
+        "timestamp": report.get("timestamp"),
+        "probe_version": report.get("version") or report.get("scanner_version") or "unknown",
+        "target": report.get("target"),
+        "protocol": mode,
+        "port": report.get("port"),
+        "sni": result.get("sni") if mode == "tls" else None,
+        "observations": asset.get("observations", []),
+        "negotiation_success": (
+            result.get("baseline", {}).get("established") is True
+            if mode == "tls"
+            else result.get("host_key_verified") is True
+        ),
+        "source": "quantumagility-observed",
+    }
+
 def cyclonedx(report):
-    """CycloneDX 1.6 crypto-asset projection; schema validation is separate."""
+    """CycloneDX 1.6+ projection of observed TLS/SSH evidence.
+
+    Emits cryptographic-asset components with stable bom-refs, richer
+    cryptoProperties where possible, and explicit observation evidence.
+    Schema validation remains the caller's responsibility.
+    """
     cbom = inventory(report)
     components = []
+
     for asset in cbom["cryptographic_assets"]:
+        kind = asset["kind"]
+        name = asset["algorithm"]
+        bom_ref = _bom_ref(kind, name)
+
+        # Base cryptoProperties
+        crypto_props = {"assetType": "algorithm"}
+        algo_props = {}
+
+        # Light enrichment for common cases (extend as needed)
+        lower = name.lower()
+        if kind == "key-exchange":
+            if "ml-kem" in lower or "kyber" in lower:
+                algo_props["primitive"] = "kem"
+                if "768" in lower:
+                    algo_props["parameterSetIdentifier"] = "768"
+                    algo_props["nistQuantumSecurityLevel"] = 3
+            elif "x25519" in lower or "curve25519" in lower:
+                algo_props["primitive"] = "key-agree"
+            elif any(x in lower for x in ("p-256", "p-384", "p-521", "secp")):
+                algo_props["primitive"] = "key-agree"
+        elif kind in ("handshake-signature", "host-key-algorithm"):
+            if "ml-dsa" in lower or "dilithium" in lower:
+                algo_props["primitive"] = "signature"
+            elif any(x in lower for x in ("rsa", "ecdsa", "ed25519", "ed448")):
+                algo_props["primitive"] = "signature"
+
+        if algo_props:
+            crypto_props["algorithmProperties"] = algo_props
+
+        # Observation evidence as a structured property (JSON string)
+        evidence = _observation_evidence(report, asset)
+        properties = [
+            {"name": "quantumagility:kind", "value": kind},
+            {"name": "quantumagility:observations", "value": ",".join(asset.get("observations", []))},
+            {"name": "quantumagility:risk-class", "value": risk(asset)},
+            {"name": "quantumagility:observation-evidence", "value": json.dumps(evidence, separators=(",", ":"))},
+            {"name": "quantumagility:source-sha256", "value": cbom["source_sha256"]},
+        ]
+
         components.append({
-            "type":"cryptographic-asset", "bom-ref":asset["id"],
-            "name":asset["algorithm"],
-            "cryptoProperties":{"assetType":"algorithm"},
-            "properties":[
-                {"name":"quantumagility:kind","value":asset["kind"]},
-                {"name":"quantumagility:observations","value":",".join(asset["observations"])},
-                {"name":"quantumagility:risk-class","value":risk(asset)}
-            ]
+            "type": "cryptographic-asset",
+            "bom-ref": bom_ref,
+            "name": name,
+            "cryptoProperties": crypto_props,
+            "properties": properties,
         })
-    return {"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
-            "metadata":{"properties":[
-                {"name":"quantumagility:source-sha256","value":cbom["source_sha256"]},
-                {"name":"quantumagility:scope","value":cbom["scope"]},
-                {"name":"quantumagility:dependency-coverage","value":"not-assessed"}
-            ]},"components":components}
+
+    # Optional: emit identity (certificate / host key) as a related component
+    identity = cbom.get("identity") or {}
+    if identity.get("type") == "certificate" and identity.get("trust_verified") is not None:
+        components.append({
+            "type": "cryptographic-asset",
+            "bom-ref": "crypto/certificate/observed",
+            "name": "observed-certificate",
+            "cryptoProperties": {"assetType": "certificate"},
+            "properties": [
+                {"name": "quantumagility:trust-verified", "value": str(identity["trust_verified"]).lower()},
+                {"name": "quantumagility:observation-evidence", "value": json.dumps(
+                    _observation_evidence(report, {"observations": ["certificate"]}), separators=(",", ":")
+                )},
+            ],
+        })
+
+    return {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.6",
+        "version": 1,
+        "metadata": {
+            "timestamp": report.get("timestamp"),
+            "properties": [
+                {"name": "quantumagility:source-sha256", "value": cbom["source_sha256"]},
+                {"name": "quantumagility:scope", "value": cbom["scope"]},
+                {"name": "quantumagility:endpoint-target", "value": str(report.get("target"))},
+                {"name": "quantumagility:endpoint-protocol", "value": report.get("mode")},
+                {"name": "quantumagility:dependency-coverage", "value": "not-assessed"},
+                {"name": "quantumagility:observation-only", "value": "true"},
+            ],
+        },
+        "components": components,
+    }
 
 def certificate_inventory(pem):
     """Parse supplied public certificates only; no trust or chain validation."""
