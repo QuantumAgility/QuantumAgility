@@ -6,11 +6,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from signed_not_affected_gate import filter_documents, load_documents
+from signed_not_affected_gate import filter_documents, load_documents, installed_packages, main
 
 
 class NotAffectedTests(unittest.TestCase):
@@ -37,6 +38,20 @@ class NotAffectedTests(unittest.TestCase):
     def apply(self, installed=()):
         return filter_documents(self.report, [("doc", "digest", self.doc)],
                                 set(installed), "runtime", self.root, date(2026, 12, 15))
+
+    def test_archive_identity(self):
+        with patch("signed_not_affected_gate.verify", return_value="wrong"):
+            with self.assertRaisesRegex(ValueError, "Archive identity"):
+                installed_packages("archive", "docker", "config", {"dpkg-dev"})
+
+    def test_report_identity(self):
+        report = self.root / "report.json"
+        report.write_text(json.dumps({"Metadata": {"ImageID": "wrong"}}))
+        args = ["gate", str(report), "directory", "key", "config", "runtime",
+                "output", "audit", "archive", "docker"]
+        with patch("sys.argv", args):
+            with self.assertRaisesRegex(ValueError, "Report identity"):
+                main()
 
     def test_positive(self):
         report, audit = self.apply()
