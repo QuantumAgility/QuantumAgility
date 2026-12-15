@@ -1,8 +1,10 @@
 """Experimental evidence-based endpoint assessment, not certification."""
 import argparse, json, re
 from pathlib import Path
+from quantumagility.exceptions import SchemaError
 
 VERSION="0.3.0"
+SUPPORTED_SCANNER_VERSIONS={"0.2.0", "0.2.1"}  # tolerate minor evolution
 HYBRID={"X25519MLKEM768","X448MLKEM1024","SecP256r1MLKEM768","SecP384r1MLKEM1024","sntrup761x25519-sha512@openssh.com","sntrup761x25519-sha512","mlkem768x25519-sha256"}
 
 def criterion(name,weight,value,evidence):
@@ -18,7 +20,9 @@ def score(items):
             "criteria":items}
 
 def assess(report):
-    if report.get("version")!="0.2.0": raise ValueError("Expected scanner v0.2.0 report")
+    scanner_version = report.get("version")
+    if scanner_version not in SUPPORTED_SCANNER_VERSIONS:
+        raise SchemaError(f"Unsupported scanner report version: {scanner_version!r}. Supported: {sorted(SUPPORTED_SCANNER_VERSIONS)}")
     r=report["result"]; mode=report["mode"]
     if mode=="tls":
         base=r["baseline"]; group=base.get("negotiated_group"); out=base["evidence"]["output"]

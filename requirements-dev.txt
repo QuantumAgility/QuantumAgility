@@ -1,0 +1,7 @@
+# Development dependencies for Phase 1 static analysis and testing
+# Install with: pip install -r requirements-dev.txt
+ruff>=0.8.0
+mypy>=1.13.0
+coverage>=7.6.0
+pytest>=8.3.0  # optional complement to unittest
+types-setuptools
