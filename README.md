@@ -1,5 +1,10 @@
 # QuantumAgility
 
+> **Quantum Core Institute Fork**  
+> This repository is a fork of [QuantumAgility/QuantumAgility](https://github.com/QuantumAgility/QuantumAgility), maintained by **Quantum Core Institute Inc.** under the Apache License, Version 2.0.  
+> All original copyright, patent, trademark, and attribution notices are preserved. See the [NOTICE](NOTICE) file and [LICENSE](LICENSE).  
+> Development of this fork is independent; upstream remains unchanged.
+
 **v1.0.0 — release validation completed.**
 
 QuantumAgility is a self-hosted toolkit for TLS and SSH cryptographic observations, post-quantum readiness analysis, cryptographic inventory, evidence verification and authorized monitoring.
