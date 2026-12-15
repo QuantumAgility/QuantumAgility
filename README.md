@@ -4,6 +4,8 @@
 
 QuantumAgility is a self-hosted toolkit for TLS and SSH cryptographic observations, post-quantum readiness analysis, cryptographic inventory, evidence verification and authorized monitoring.
 
+Listed in [Santander Security Research's CADI index of cryptographic discovery tools](https://github.com/Santandersecurityresearch/PQCTools/blob/main/CADI.md).
+
 See [standalone usage](docs/STANDALONE.md), [monitoring](docs/MONITORING.md), [security policy](SECURITY.md), [changelog](CHANGELOG.md) and [roadmap](ROADMAP.md).
 
 Experimental, evidence-based post-quantum cryptography (PQC) diagnostics and crypto-agility research.
