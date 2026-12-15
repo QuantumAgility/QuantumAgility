@@ -22,6 +22,8 @@ for variant in runtime probe; do
         python3 tools/signed_vex_gate.py "$report" "$QA_SIGNED_VEX_DIR/scoped.openvex.json" "$QA_SIGNED_VEX_DIR/scoped.sigstore.json" security/vex/review-key.pub "$config_id" "$variant" "$reports/$variant.filtered.json"
         report="$reports/$variant.filtered.json"
     fi
+    python3 tools/signed_not_affected_gate.py "$report" security/vex/not-affected security/vex/review-key.pub "$config_id" "$variant" "$reports/$variant.not-affected.json" "$reports/$variant.not-affected-audit.json" "$out/image.tar" "$id"
+    report="$reports/$variant.not-affected.json"
     policy="security/vex/packages/openssh-debian13-amd64"
 
     python3 tools/signed_package_gate.py \
